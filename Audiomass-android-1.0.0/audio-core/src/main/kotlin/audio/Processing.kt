@@ -1,0 +1,195 @@
+package audio
+
+import java.io.*
+import kotlin.math.*
+import kotlin.random.Random
+
+enum class Effect(val title: String,val unit: String="",val min: Float=0f,val max: Float=0f,val initial: Float=0f) {
+    GAIN("增益","dB",-36f,18f,3f), IN("淡入"), OUT("淡出"), NORMAL("峰值归一化","dB",-12f,0f,-1f),
+    RMS("RMS 归一化","dB",-36f,-6f,-18f), COMPRESS("压缩","dB",-48f,0f,-18f),
+    LIMIT("硬限幅","dB",-24f,0f,-3f), REVERSE("反转"), INVERT("极性反转"),
+    DELAY("延迟","ms",20f,800f,250f), REVERB("混响","%",0f,100f,35f),
+    DRIVE("失真","倍",1f,20f,5f), LOW("低频均衡","dB",-18f,18f,5f),
+    HIGH("高频均衡","dB",-18f,18f,4f), NOTCH("工频陷波","Hz",49f,61f,50f),
+    GATE("噪声门","dB",-70f,-15f,-42f), SPEED("变速变调","倍",0.5f,2f,1.25f),
+    MONO("合成单声道"), SWAP("交换左右声道"), TRIM("移除首尾静音","dB",-80f,-20f,-52f)
+}
+
+class Processor(private val effect: Effect, value: Float, val length: Long, private val normalization: Float=1f) {
+    private val scale=10.0.pow(value/20.0).toFloat()
+    private val strength=value
+    private val line=FloatArray(2*when(effect) {
+        Effect.DELAY -> max(1,(value*RATE/1000).toInt())
+        Effect.REVERB -> 2017
+        else -> 1
+    })
+    private val low=FloatArray(2)
+    private val x1=FloatArray(2)
+    private val x2=FloatArray(2)
+    private val y1=FloatArray(2)
+    private val y2=FloatArray(2)
+    private val cosine=cos(2*Math.PI*value/RATE).toFloat()
+    private var position=0L
+    private var envelope=0f
+    fun process(x: FloatArray,n: Int) {
+        for(i in 0 until n) {
+            val left=x[i*2]
+            val right=x[i*2+1]
+            val peak=max(abs(left),abs(right))
+            envelope+=(peak-envelope)*(if(peak>envelope) .025f else .0004f)
+            val f=position.toDouble()/max(1L,length-1)
+            for(ch in 0..1) {
+                val v=x[i*2+ch]
+                val j=((position*2+ch)%line.size).toInt()
+                x[i*2+ch]=when(effect) {
+                    Effect.GAIN -> v*scale
+                    Effect.IN -> v*f.toFloat()
+                    Effect.OUT -> v*(1-f).toFloat()
+                    Effect.NORMAL, Effect.RMS -> v*normalization
+                    Effect.COMPRESS -> if(envelope<=scale)v else v*(scale/envelope).pow(.75f)
+                    Effect.LIMIT -> v.coerceIn(-scale,scale)
+                    Effect.INVERT -> -v
+                    Effect.DELAY,Effect.REVERB -> {
+                        val delayed=line[j]
+                        val room=effect==Effect.REVERB
+                        val wet=if(room)strength*.01f else .45f
+                        line[j]=v+delayed*(if(room).73f else .34f)
+                        v*(1f-wet*.5f)+delayed*wet
+                    }
+                    Effect.DRIVE -> tanh(v*strength)
+                    Effect.LOW,Effect.HIGH -> {
+                        low[ch]+=(v-low[ch])*(if(effect==Effect.LOW) .031f else .38f)
+                        v+(scale-1)*(if(effect==Effect.LOW) low[ch] else v-low[ch])
+                    }
+                    Effect.NOTCH -> {
+                        val r=.9992f
+                        val y=v-2*cosine*x1[ch]+x2[ch]+2*r*cosine*y1[ch]-r*r*y2[ch]
+                        x2[ch]=x1[ch]; x1[ch]=v; y2[ch]=y1[ch]; y1[ch]=y
+                        y
+                    }
+                    Effect.GATE -> v*min(1f,envelope/scale)
+                    Effect.MONO -> (left+right)*.5f
+                    Effect.SWAP -> if(ch==0)right else left
+                    else -> v
+                }
+            }
+            position++
+        }
+    }
+}
+
+class Meter {
+    var peak=0f
+    var energy=0.0
+    var samples=0L
+    val rms get()=sqrt(energy/max(1L,samples)).toFloat()
+    fun measure(x: FloatArray,n: Int) {
+        for(i in 0 until n*2) {
+            val v=x[i]
+            peak=max(peak,abs(v)); energy+=v.toDouble()*v
+        }
+        samples+=n*2
+    }
+}
+
+fun processClip(dir: File,c: Clip,effect: Effect,value: Float,checkCancel: ()->Unit): Source {
+    val x=FloatArray(BLOCK*2)
+    DiskReader(dir).use { src ->
+        var start=0L
+        var end=c.length
+        var gain=1f
+        if(effect==Effect.NORMAL || effect==Effect.RMS || effect==Effect.TRIM) {
+            val meter=Meter()
+            val threshold=10.0.pow(value/20.0).toFloat()
+            var first=c.length
+            var last=0L
+            var pos=0L
+            while(pos<c.length) {
+                checkCancel()
+                val n=min(BLOCK.toLong(),c.length-pos).toInt()
+                src.read(c.source,c.offset+pos,n,x)
+                meter.measure(x,n)
+                if(effect==Effect.TRIM) for(i in 0 until n) {
+                    if(max(abs(x[i*2]),abs(x[i*2+1]))>=threshold) {
+                        first=min(first,pos+i); last=pos+i+1
+                    }
+                }
+                pos+=n
+            }
+            if(effect==Effect.TRIM) {
+                require(first<last) { "选区均为静音" }
+                start=first; end=last
+            } else {
+                val base=if(effect==Effect.RMS)meter.rms else meter.peak
+                gain=if(base>1e-8f) min(threshold/base,1f/meter.peak) else 1f
+            }
+        }
+        StoreWriter(dir).use { dest ->
+            val dsp=Processor(effect,value,end-start,gain)
+            val resample=if(effect==Effect.SPEED) Resampler((RATE*value).roundToInt(),dest::append) else null
+            var pos=start
+            while(pos<end) {
+                checkCancel()
+                val n=min(BLOCK.toLong(),end-pos).toInt()
+                val rev=effect==Effect.REVERSE
+                src.read(c.source,c.offset+if(rev) end-pos-n else pos,n,x)
+                dsp.process(x,n)
+                for(i in 0 until n) {
+                    val j=if(rev) n-i-1 else i
+                    if(resample!=null) resample.push(x[j*2],x[j*2+1]) else dest.append(x[j*2],x[j*2+1])
+                }
+                pos+=n
+            }
+            resample?.finish()
+            return dest.commit()
+        }
+    }
+}
+
+fun encodePcm(x: FloatArray,n: Int,channels: Int,bits: Int,dither: Boolean,bytes: java.nio.ByteBuffer) {
+    bytes.clear()
+    bytes.order(java.nio.ByteOrder.LITTLE_ENDIAN)
+    for(i in 0 until n) for(ch in 0 until channels) {
+        val v=if(channels==1)(x[i*2]+x[i*2+1])*.5f else x[i*2+ch]
+        require(v.isFinite())
+        when(bits) {
+            16 -> {
+                val noise=if(dither)Random.nextFloat()-Random.nextFloat() else 0f
+                bytes.putShort((v.coerceIn(-1f,1f)*32768+noise).roundToInt().coerceIn(-32768,32767).toShort())
+            }
+            24 -> {
+                val q=(v.coerceIn(-1f,1f)*8388608).roundToInt().coerceIn(-8388608,8388607)
+                bytes.put(q.toByte()).put((q shr 8).toByte()).put((q shr 16).toByte())
+            }
+            32 -> bytes.putFloat(v)
+            else -> error("位深不支持")
+        }
+    }
+    bytes.flip()
+}
+
+fun wav(out: OutputStream,mixer: Mixer,span: Span,channels: Int,bits: Int,dither: Boolean,progress: (Long)->Unit) {
+    require(bits in listOf(16,24,32) && channels in 1..2)
+    val align=channels*bits/8
+    val header=if(bits==32)56 else 44
+    require(span.length<=(0xffffffffL-header+8)/align) { "WAV 超过 4 GiB，请缩短选区" }
+    val length=(span.length*align).toInt()
+    val buf=java.nio.ByteBuffer.allocate(BLOCK*8).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+    fun tag(s: String) { buf.put(s.toByteArray()) }
+    tag("RIFF"); buf.putInt(length+header-8);tag("WAVE");tag("fmt ")
+    buf.putInt(16).putShort(if(bits==32)3 else 1).putShort(channels.toShort())
+    buf.putInt(RATE).putInt(align*RATE).putShort(align.toShort()).putShort(bits.toShort())
+    if(bits==32) { tag("fact");buf.putInt(4).putInt(span.length.toInt()) }
+    tag("data"); buf.putInt(length)
+    out.write(buf.array(),0,header)
+    val x=FloatArray(BLOCK*2)
+    var pos=span.start
+    while(pos<span.end) {
+        progress(pos-span.start)
+        val n=min(BLOCK.toLong(),span.end-pos).toInt()
+        mixer.render(pos,n,x)
+        encodePcm(x,n,channels,bits,dither,buf)
+        out.write(buf.array(),0,n*align)
+        pos+=n
+    }
+}

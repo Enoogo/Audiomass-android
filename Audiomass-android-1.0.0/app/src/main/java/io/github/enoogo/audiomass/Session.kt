@@ -1,0 +1,157 @@
+package io.github.enoogo.audiomass
+
+import android.app.Application
+import android.content.*
+import android.media.AudioManager
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.compose.runtime.*
+import androidx.lifecycle.*
+import audio.*
+import java.io.File
+import java.util.Locale
+import kotlinx.coroutines.*
+import kotlin.math.*
+
+fun time(value: Long): String {
+    val ms = value/48
+    return String.format(Locale.ROOT,"%02d:%02d.%03d",ms/60000,ms/1000%60,ms%1000)
+}
+
+class Session(val app: Application) : AndroidViewModel(app) {
+    val dir = File(app.filesDir,"sources").apply { mkdirs() }
+    val engine: AudioEngine = AndroidEngine(app,dir)
+    var recording by mutableStateOf(false)
+    var recorded by mutableLongStateOf(0)
+    var draftRevision by mutableIntStateOf(0)
+    var project by mutableStateOf(Project())
+        private set
+    var index by mutableIntStateOf(0)
+    var selected by mutableLongStateOf(-1)
+    var clipboard by mutableStateOf<Clip?>(null)
+    private val history=History()
+    var undoCount by mutableIntStateOf(0)
+    var redoCount by mutableIntStateOf(0)
+    var zoom by mutableFloatStateOf(1f)
+    var viewStart by mutableLongStateOf(0)
+    val visible get() = max(1L, (project.duration/zoom.toDouble()).roundToLong())
+    fun reserveIds(): Long { seq+=65536; return seq-65535 }
+    var cursor by mutableLongStateOf(0)
+    var range by mutableStateOf<Span?>(null)
+    var loop by mutableStateOf(false)
+    var playing by mutableStateOf(false)
+    var busy by mutableStateOf("")
+    var status by mutableStateOf("")
+    val track get() = project.tracks.getOrNull(index)
+    val clip get() = track?.clips?.find { it.id == selected }
+    private var player: Job? = null
+    private var work: Job? = null
+    private var generation=0
+    private var seq=System.currentTimeMillis()*1000
+    fun id()=++seq
+    private val noisy = object: BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) { pause() }
+    }
+    init {
+        androidx.core.content.ContextCompat.registerReceiver(app,noisy,
+            IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY),androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+    override fun onCleared() {
+        app.unregisterReceiver(noisy)
+        super.onCleared()
+    }
+    fun task(label: String, action: suspend ()->Unit) {
+        if (busy.isNotEmpty()) return
+        pause()
+        busy=label
+        work=viewModelScope.launch {
+            try { action() }
+            catch (e: CancellationException) { status="操作已取消" }
+            catch (e: Exception) { status=e.message ?: "无法完成操作" }
+            finally { busy="" }
+        }
+    }
+    fun cancel() { work?.cancel() }
+    fun select(i: Int, clipId: Long?=null) {
+        index = i.coerceIn(0,max(0,project.tracks.lastIndex))
+        selected=clipId ?: track?.clips?.firstOrNull()?.id ?: -1L
+    }
+    fun commit(value: Project, remember: Boolean=true) {
+        pause()
+        if(remember && project!=value) {
+            history.push(project)
+            undoCount=min(undoCount+1,64)
+            redoCount=0
+        }
+        project=value
+        viewStart=viewStart.coerceIn(0,max(0,project.duration-visible))
+        cursor=min(cursor,value.duration)
+        range=range?.takeIf { it.end<=value.duration }
+        select(index,selected.takeIf { clip!=null })
+    }
+    fun undo() {
+        history.undo(project)?.let { commit(it,false); undoCount--; redoCount++ }
+    }
+    fun redo() {
+        history.redo(project)?.let { commit(it,false); undoCount++; redoCount-- }
+    }
+    fun reset(value: Project=Project()) {
+        commit(value,false)
+        history.clear()
+        undoCount=0; redoCount=0
+        cursor=0; range=null; clipboard=null
+        zoom=1f; viewStart=0
+        select(0)
+    }
+    fun update(t: Track) { commit(project.replace(index,t)) }
+    fun openAudio(uri: Uri, append: Boolean, done: ()->Unit) = task("正在解码") {
+        val source=engine.decode(uri)
+        val name=withContext(Dispatchers.IO) {
+            runCatching { app.contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            } }.getOrNull() ?: "音频 ${project.tracks.size+1}"
+        }
+        val clip=Clip(id(),source,if(append) track?.clips?.maxOfOrNull { it.end } ?: 0 else 0)
+        if (append && track!=null) {
+            update(track!!.copy(clips=track!!.clips+clip))
+            select(index,clip.id)
+        } else {
+            commit(project.copy(tracks=project.tracks+Track(name,listOf(clip))))
+            select(project.tracks.lastIndex)
+        }
+        range=null
+        cursor=clip.start
+        status="已导入 $name"
+        done()
+    }
+    fun pause() { generation++; player?.cancel(); playing=false }
+    fun seek(frame: Long) {
+        val wasPlaying=playing
+        pause()
+        cursor=frame.coerceIn(0,project.duration)
+        if(wasPlaying) toggle()
+    }
+    fun toggle() {
+        if(playing) { pause(); return }
+        if (project.duration<=0 || busy.isNotEmpty()) return
+        val span=range ?: Span(0,project.duration)
+        val begin=if (cursor in span.start until span.end && !loop) cursor else span.start
+        val token=++generation
+        val snapshot=project
+        val old=player
+        playing=true
+        player=viewModelScope.launch {
+            try {
+                old?.join()
+                engine.play(snapshot,Span(begin,span.end),loop) { frame ->
+                    viewModelScope.launch(Dispatchers.Main.immediate) {
+                        if(token==generation) cursor=frame
+                    }
+                }
+                if(token==generation) cursor=span.start
+            } catch (_: CancellationException) {
+            } catch(e: Exception) { status=e.message ?: "播放失败" }
+            finally { if(token==generation) playing=false }
+        }
+    }
+}
