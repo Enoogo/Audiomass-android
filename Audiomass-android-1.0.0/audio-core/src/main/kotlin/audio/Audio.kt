@@ -19,7 +19,8 @@ data class Source(val id: String, val length: Long) {
 data class Clip(
     val id: Long, val source: Source, val start: Long = 0,
     val offset: Long = 0, val length: Long = source.length,
-    val fadeIn: Long = 0, val fadeOut: Long = 0, val gain: Float = 1f
+    val fadeIn: Long = 0, val fadeOut: Long = 0, val gain: Float = 1f,
+    val name:String="",val crossTo:Long=0L
 ) {
     init {
         require(start >= 0 && length > 0 && start <= Long.MAX_VALUE-length)
@@ -39,12 +40,17 @@ data class Clip(
     }
 }
 data class Track(val name: String, val clips: List<Clip>, val volume: Float = 1f, val pan: Float = 0f,
-                 val mute: Boolean = false, val solo: Boolean = false, val armed: Boolean = false) {
+                 val mute: Boolean = false, val solo: Boolean = false, val armed: Boolean = false,val height:Float=1f) {
+    init { require(height in .1f..10f) }
     init { require(pan in -1f..1f && volume.isFinite() && volume >= 0) }
 }
-data class Marker(val frame: Long, val name: String)
+data class Marker(val frame: Long, val name: String,val color:String="#EE9B48",val loop:Boolean=false)
+data class ViewState(val track:Int=-1,val selected:Long=-1,val playhead:Long=0,val marker:Long=0,
+                     val pixelsPerSecond:Float=86f,val rowHeight:Float=100f)
 data class Project(val tracks: List<Track> = emptyList(), val master: Float = 1f,
-                   val markers: List<Marker> = emptyList()) {
+                   val markers: List<Marker> = emptyList(),val bpm:Float=120f,val beats:Int=4,val beatUnit:Int=4,
+                   val view:ViewState=ViewState()) {
+    init { require(bpm in 1f..999f && beats in 1..64 && beatUnit in 1..64) }
     init { require(master.isFinite() && master >= 0 && tracks.count { it.armed } <= 1) }
     val duration = tracks.maxOfOrNull { t -> t.clips.maxOfOrNull { it.end } ?: 0L } ?: 0L
     fun replace(index: Int, track: Track) = copy(tracks = tracks.toMutableList().apply { set(index,track) })
@@ -58,6 +64,7 @@ class DiskReader(private val directory: File) : Reader {
     private val data = ByteBuffer.allocate(BLOCK*8).order(ByteOrder.LITTLE_ENDIAN)
     override fun read(source: Source, first: Long, n: Int, buffer: FloatArray) {
         require(n in 0..BLOCK && first >= 0 && first <= source.length-n)
+        if(source.id=="silence") { buffer.fill(0f,0,n*2);return }
         val f = files.getOrPut(source.id) {
             require(source.id.matches(Regex("[a-zA-Z0-9-]+")))
             RandomAccessFile(File(directory,source.id+".pcm"),"r")

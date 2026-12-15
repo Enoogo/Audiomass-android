@@ -18,7 +18,7 @@ fun ImportButton(s: Session, append: Boolean=false, done: ()->Unit) {
     val picker = rememberLauncherForActivityResult(OpenDocument()) { uri ->
         if (uri!=null) s.openAudio(uri,append,done)
     }
-    Button(onClick={ picker.launch(arrayOf("audio/*","video/*")) }, enabled=s.busy.isEmpty()) {
+    Button(onClick={ picker.launch(arrayOf("audio/*","video/*","application/octet-stream")) }, enabled=s.busy.isEmpty()) {
         Text(if(append) "追加到轨尾" else if (s.project.tracks.isEmpty()) "打开音频" else "导入新轨")
     }
 }
@@ -27,6 +27,16 @@ fun ImportButton(s: Session, append: Boolean=false, done: ()->Unit) {
 fun Home(s: Session, go: (String)->Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(14.dp)) {
         Text("工作台",style=MaterialTheme.typography.headlineMedium)
+        var help by remember { mutableStateOf(false) }
+        TextButton({ help=true }) {Text("使用指南 · 手势与快捷键")}
+        if(help) ToolSheet("欢迎使用 AudioMass",{help=false}) {
+            Text("打开音频，或加载双轨示例。编辑只影响应用中的工作副本。")
+            Text("轻触定位，拖动建立选区。双击波形选中片段，按住端点调整范围。平移模式下双指缩放，移动模式下可跨轨拖放。")
+            Text("剪辑面板可以改名、分割、复制和粘贴。让同轨两个片段部分重叠后点交叉淡化，再点一次可取消。")
+            Text("在混音器调整每轨高度和声像。指定待录轨后，从当前指针处录音。更多面板提供节拍和频谱分析。")
+            Text("键盘可用空格播放，Ctrl 加 Z、Y、A、X、C、V 撤销、重做、全选、剪切、复制和粘贴。")
+            Text("请主动保存草稿。卸载或清理应用前先导出 AMSS 工程。")
+        }
         Card(colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.secondaryContainer)) {
             Column(Modifier.fillMaxWidth().padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
                 Text(if(s.project.tracks.isEmpty()) "开始剪辑" else "当前工程",style=MaterialTheme.typography.titleLarge)
@@ -37,6 +47,17 @@ fun Home(s: Session, go: (String)->Unit) {
             }
         }
         MediaTools(s,true)
+        s.sharedFile?.let { uri ->
+            val context=androidx.compose.ui.platform.LocalContext.current
+            OutlinedButton({s.guard {
+                val intent=android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                    type=s.shareMime
+                    putExtra(android.content.Intent.EXTRA_STREAM,uri)
+                    addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(android.content.Intent.createChooser(intent,"分享导出文件"))
+            }},Modifier.fillMaxWidth()) { Text("分享刚导出的文件") }
+        }
         Drafts(s)
         Text("音轨",style=MaterialTheme.typography.titleMedium)
         TrackList(s)
@@ -75,20 +96,7 @@ fun Controls(s: Session) {
 }
 
 @Composable
-fun Editor(s: Session, multi: Boolean) {
-    Column(Modifier.fillMaxSize()) {
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-            Text(if(multi)"多轨混音" else "波形编辑",style=MaterialTheme.typography.titleLarge)
-            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                ImportButton(s) {}
-                if(s.track!=null) ImportButton(s,true) {}
-            }
-            MediaTools(s,false)
-            WaveEditor(s,multi)
-        }
-        Controls(s)
-    }
-}
+fun Editor(s: Session, multi: Boolean) = PhoneEditor(s,multi)
 
 @Composable
 fun Drafts(s: Session) {

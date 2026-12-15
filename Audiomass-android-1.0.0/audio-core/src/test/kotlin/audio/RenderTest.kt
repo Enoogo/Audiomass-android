@@ -53,6 +53,26 @@ class RenderTest {
             assertTrue(e.name,x.all { it.isFinite() })
         }
     }
+    @Test fun arrangementRoundTrip() {
+        val dir=Files.createTempDirectory("arrangement").toFile()
+        try {
+            val src=Source("silence",4800)
+            val t=Track("二重奏",listOf(Clip(1,src,name="上"),Clip(2,src,2400,name="下")),height=1.5f).crossfade(1)
+            val project=Project(listOf(t),bpm=96f,beats=3,view=ViewState(0,2,1200,480,90f,112f))
+            val file=File(dir,"transfer.amss")
+            saveAmss(project,dir,file,byteArrayOf()){}
+            val p=loadAmss(file,dir,10){}.first
+            val track=p.tracks.single()
+            assertEquals(1.5f,track.height,0f)
+            assertEquals("下",track.clips.last().name)
+            assertEquals(11L,track.clips.first().crossTo)
+            assertEquals(11L,p.view.selected)
+            assertEquals(1200L,p.view.playhead)
+            assertEquals(96f,p.bpm,0f)
+            assertEquals(3,p.beats)
+            assertEquals(0L,track.crossfade(10).clips.first().fadeOut)
+        } finally {dir.listFiles()?.forEach {it.delete()};dir.delete()}
+    }
     @Test fun projectRoundTrip() {
         val dir=Files.createTempDirectory("am-test").toFile()
         try {

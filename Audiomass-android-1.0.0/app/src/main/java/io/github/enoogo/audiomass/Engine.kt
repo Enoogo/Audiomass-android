@@ -14,11 +14,28 @@ interface AudioEngine {
     suspend fun play(project: Project, range: Span, loop: Boolean, position: (Long)->Unit)
 }
 
-class AndroidEngine(private val context: Context, private val directory: File) : AudioEngine {
+class AndroidEngine(private val context: Context, private val directory: File,
+                    private val meter:(FloatArray)->Unit) : AudioEngine {
     override suspend fun decode(uri: Uri): Source = withContext(Dispatchers.IO) {
         val ex = MediaExtractor()
         var temporary: File? = null
         try {
+            val aiff=runCatching {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    val bytes=ByteArray(12)
+                    java.io.DataInputStream(input).readFully(bytes)
+                    String(bytes,0,4)=="FORM" && String(bytes,8,4) in listOf("AIFF","AIFC")
+                }
+            }.getOrNull()==true
+            if(aiff) {
+                val tmp=File.createTempFile("aiff",".tmp",context.cacheDir)
+                temporary=tmp
+                context.contentResolver.openInputStream(uri)!!.use { input ->
+                    tmp.outputStream().use { output -> input.copyTo(output) }
+                }
+                val job=coroutineContext.job
+                return@withContext readAiff(tmp,directory) { job.ensureActive() }
+            }
             try {
                 ex.setDataSource(context,uri,null)
             } catch (e: Exception) {
@@ -173,6 +190,11 @@ class AndroidEngine(private val context: Context, private val directory: File) :
                             val head=track.playbackHeadPosition.toLong() and 0xffffffffL
                             if (head-last>=1200) {
                                 last=head
+                                var l=0f;var r=0f
+                                for(i in 0 until n) {
+                                    l=max(l,abs(block[2*i]));r=max(r,abs(block[2*i+1]))
+                                }
+                                meter(floatArrayOf(l,r))
                                 position(range.start+head%range.length)
                             }
                             if (cursor==range.end && loop) cursor=range.start

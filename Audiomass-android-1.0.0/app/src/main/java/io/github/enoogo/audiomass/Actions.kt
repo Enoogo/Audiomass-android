@@ -103,11 +103,12 @@ private fun Project.json(): JSONObject {
     val ts=JSONArray()
     for(t in tracks) {
         val cs=JSONArray()
-        for(c in t.clips) cs.put(JSONArray(listOf(c.id,c.source.id,c.source.length,c.start,c.offset,c.length,c.fadeIn,c.fadeOut,c.gain)))
+        for(c in t.clips) cs.put(JSONArray(listOf(c.id,c.source.id,c.source.length,c.start,c.offset,c.length,c.fadeIn,c.fadeOut,c.gain,c.name,c.crossTo)))
         ts.put(JSONObject().put("name",t.name).put("volume",t.volume.toDouble()).put("pan",t.pan.toDouble())
-            .put("mute",t.mute).put("solo",t.solo).put("arm",t.armed).put("clips",cs))
+            .put("mute",t.mute).put("solo",t.solo).put("arm",t.armed).put("clips",cs).put("height",t.height.toDouble()))
     }
-    return data.put("tracks",ts).put("markers",JSONArray(markers.map { JSONArray(listOf(it.frame,it.name)) }))
+    return data.put("tracks",ts).put("bpm",bpm.toDouble()).put("beats",beats).put("unit",beatUnit)
+        .put("markers",JSONArray(markers.map { JSONArray(listOf(it.frame,it.name,it.color,it.loop)) }))
 }
 val Session.drafts get()=File(app.filesDir,"drafts").apply { mkdirs() }
 fun Session.saveDraft(title: String) = task("保存草稿") {
@@ -134,13 +135,13 @@ fun Session.restoreDraft(file: File) = task("打开草稿") {
             Track(t.getString("name"),List(cs.length()) { j ->
                 val c=cs.getJSONArray(j)
                 val source=Source(c.getString(1),c.getLong(2))
-                require(File(dir,source.id+".pcm").length()==source.length*8) { "素材缺失" }
-                Clip(c.getLong(0),source,c.getLong(3),c.getLong(4),c.getLong(5),c.getLong(6),c.getLong(7),c.getDouble(8).toFloat())
-            },t.getDouble("volume").toFloat(),t.getDouble("pan").toFloat(),t.getBoolean("mute"),t.getBoolean("solo"),t.getBoolean("arm"))
+                require(source.id=="silence" || File(dir,source.id+".pcm").length()==source.length*8) { "素材缺失" }
+                Clip(c.getLong(0),source,c.getLong(3),c.getLong(4),c.getLong(5),c.getLong(6),c.getLong(7),c.getDouble(8).toFloat(),c.optString(9,""),c.optLong(10,0))
+            },t.getDouble("volume").toFloat(),t.getDouble("pan").toFloat(),t.getBoolean("mute"),t.getBoolean("solo"),t.getBoolean("arm"),t.optDouble("height",1.0).toFloat())
         },data.getDouble("master").toFloat(),List(marks.length()) {
             val m=marks.getJSONArray(it)
-            Marker(m.getLong(0),m.getString(1))
-        })
+            Marker(m.getLong(0),m.getString(1),m.optString(2,"#EE9B48"),m.optBoolean(3,false))
+        },data.optDouble("bpm",120.0).toFloat(),data.optInt("beats",4),data.optInt("unit",4))
     }
     commit(loaded); select(0); range=null; cursor=0
     status="已打开草稿，可撤销恢复原工程"

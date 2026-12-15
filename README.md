@@ -2,24 +2,25 @@
 
 基于 [AudioMass](https://github.com/pkalogiros/audiomass) 功能设计的原生 Android 音频编辑器。界面采用 Kotlin、Jetpack Compose 和 Material 3。适用于 Android 8.0 及以上。
 
-[下载安装包](https://github.com/Enoogo/Audiomass-android/releases/tag/v1.0.0) · [项目源码](Audiomass-android-1.0.0/) · [验收报告](Audiomass-android-1.0.0/docs/acceptance.md)
+[下载 1.1.0 APK](https://github.com/Enoogo/Audiomass-android/releases/download/v1.1.0/AudioMass-Android-1.1.0.apk) · [更新记录](https://github.com/Enoogo/Audiomass-android/releases/tag/v1.1.0) · [项目源码](Audiomass-android-1.0.0/) · [验收报告](Audiomass-android-1.0.0/docs/acceptance-1.1.md)
 
 ## 快速开始
 
-1. 在“项目”中打开本地音频，或点“加入双轨示例”生成两条 8 秒音轨。
-2. 在“编辑”或“多轨”中轻触波形定位，拖动选择范围，双击选择整个片段。切换到“平移”后双指缩放，切换到“移动”后拖动片段。
-3. 向下滚动查看片段操作和混音参数。可以分割、复制粘贴、剪切、调整声像和音量，也可以在同轨重叠片段上应用交叉淡化。
-4. 在效果器中试听选段，确认后应用。录音会从当前指针位置开始。设置待录轨时录入该轨，否则创建新轨。
-5. 导出 WAV，或根据设备编码能力选择 FLAC、M4A 和 MP3。选区生效时可选择仅导出选区。保存为 AMSS 可保留多轨素材及主要编排信息。
+1. 在“项目”打开本地音频、导入 HTTPS 直链，或点“双轨示例”生成两条 8 秒音轨。也可从文件管理器把音频分享至 AudioMass。
+2. 轻触波形定位，拖动选择范围，双击选择片段。拖动选区边界可微调。切换“平移”后双指缩放，“移动”模式可跨轨拖动片段。
+3. 用底部“剪辑”分割、剪贴或对同轨重叠片段做交叉淡化。“混音”集中调节主音量、各轨声像与音量。要在指定轨道录音，先点“待录”，再点底部“录音”。
+4. 在“效果”选取 32 种处理中的一项，试听并保存预设。“更多”可查看电平、响度和频谱，估算 BPM，使用节拍器、吸附与标记。
+5. 导出 WAV 或内置 LAME 编码的 MP3。FLAC 和 M4A 按设备可用性显示。选区生效时可仅导出选区。用 AMSS 保存多轨工程。回到“项目”可分享刚导出的文件，或通过 ID3 工具另存带标签与封面的 MP3 副本。
 
 **请主动保存**。本地草稿保存在应用私有目录，清除应用数据或卸载会移除草稿。重要素材请保留原件，并在卸载前导出工程。48 kHz 双声道浮点工作副本每小时约占 1.29 GiB，删除草稿不会立即回收共享素材。
 
 ## 开发与构建
 
-使用 JDK 17、Gradle 8.13、Android SDK 35、Build Tools 35.0.0。设置 JAVA_HOME 和 ANDROID_HOME 后，在版本目录执行以下命令。仓库使用系统 Gradle。
+版本目录沿用初始名称。使用 JDK 17、Gradle 8.13、Android SDK 35、Build Tools 35.0.0、NDK 28.2.13676358 和 CMake 3.22.1。设置 JAVA_HOME 和 ANDROID_HOME 后，在 PowerShell 执行以下命令。仓库使用系统 Gradle。其他平台可以参考[原生库构建说明](Audiomass-android-1.0.0/docs/native.md)。
 
-```sh
+```powershell
 cd Audiomass-android-1.0.0
+./tools/prepare-native.ps1
 gradle :audio-core:test assembleDebug
 ```
 
@@ -27,7 +28,9 @@ gradle :audio-core:test assembleDebug
 
 ## 范围与许可
 
-当前版本覆盖本地剪辑、录音、多轨、20 种片段处理和文件导出。MP3 编码取决于设备。AMSS v1 支持核心字段，尚未验证与所有 Web 工程互通。完整差距见[验收报告](Audiomass-android-1.0.0/docs/acceptance.md)。
+当前版本覆盖全部 24 个上游审计功能组的主要操作。部分算法、交互和工程字段仍有差异，见[验收报告](Audiomass-android-1.0.0/docs/acceptance-1.1.md)。
+
+新增依赖为 [LAME](https://lame.sourceforge.io/) 与 [RNNoise](https://github.com/xiph/rnnoise)。对应版本的源码包及许可证随 Release 提供。应用默认在本地处理文件，只有主动从 HTTPS 网址导入时才下载指定内容。
 
 - [上游审计](Audiomass-android-1.0.0/docs/audit.md)与[Android 架构和依赖](Audiomass-android-1.0.0/docs/architecture.md)
 - [AudioMass MIT 许可与版权](Audiomass-android-1.0.0/LICENSE) · Copyright (c) 2018-present Pantelis Kalogiros

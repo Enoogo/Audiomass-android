@@ -1,4 +1,9 @@
 AudioMass Android
+MP3 encoding uses the unmodified LAME library, distributed as a separate shared object under the GNU Library General Public License v2.
+https://lame.sourceforge.io/ • https://github.com/lameproject/lame/tree/1f5cc9487284d5950343aa5d4f70de433468070a
+Speech denoising uses RNNoise v0.1.1 (BSD-3-Clause).
+https://github.com/xiph/rnnoise/tree/6cbfd53eb348a8d394e0757b4025c6ded34eb2b6
+Both license texts follow the Apache license in the in-app notices. Source and relinking instructions are in the repository.
 AndroidX / Jetpack Compose / Material 3 / Navigation / Lifecycle / Activity / Core KTX
 Copyright The Android Open Source Project
 Kotlin / Kotlin standard library / kotlinx.coroutines

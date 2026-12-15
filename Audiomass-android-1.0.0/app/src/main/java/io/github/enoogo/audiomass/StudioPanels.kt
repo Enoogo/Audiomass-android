@@ -1,0 +1,200 @@
+package io.github.enoogo.audiomass
+
+import android.media.*
+import android.os.SystemClock
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.geometry.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.unit.dp
+import audio.*
+import kotlinx.coroutines.*
+import kotlin.math.*
+
+private val groups=listOf(
+    "音量和动态" to listOf(Effect.GAIN,Effect.IN,Effect.OUT,Effect.AUTOMATE,Effect.COMPRESS,Effect.LIMIT,Effect.NORMAL,Effect.RMS,Effect.LUFS),
+    "修复与降噪" to listOf(Effect.VOICE,Effect.DECLICK,Effect.REPAIR,Effect.NOTCH,Effect.GATE,Effect.SILENCE,Effect.TRIM),
+    "均衡和空间" to listOf(Effect.PARAMETRIC,Effect.GRAPHIC,Effect.LOW,Effect.HIGH,Effect.DELAY,Effect.REVERB,Effect.DRIVE),
+    "时间与声道" to listOf(Effect.STRETCH,Effect.SPEED,Effect.LOOP,Effect.REVERSE,Effect.INVERT,Effect.MONO,Effect.SWAP,Effect.LEFT,Effect.RIGHT)
+)
+@Composable
+fun EffectsSheet(s:Session,close:()->Unit) {
+    var pick by remember { mutableStateOf<Effect?>(null) }
+    val fx=pick
+    if(fx==null) {
+        ToolSheet("片段效果",close) {
+            for((title,items) in groups) {
+                Text(title,style=MaterialTheme.typography.titleMedium)
+                Choices(items.map {it.title}) { name -> pick=items.first {it.title==name} }
+            }
+        }
+        return
+    }
+    val prefs=remember { s.app.getSharedPreferences("effects",0) }
+    var value by remember(fx){mutableFloatStateOf(prefs.getFloat(fx.name,fx.initial))}
+    var bands by remember(fx){mutableStateOf(if(fx==Effect.PARAMETRIC) listOf(EqBand(1000f,3f))
+        else graphicFrequencies.map { EqBand(it.toFloat(),0f,2f) })}
+    var count by remember(fx){mutableIntStateOf(10)}
+    var selected by remember(fx){mutableIntStateOf(0)}
+    var extra by remember(fx){mutableFloatStateOf(if(fx==Effect.LUFS)-1f else 0f)}
+    var repeats by remember(fx){mutableIntStateOf(1)}
+    val settings=FxSettings(if(fx==Effect.GRAPHIC && count==10) bands.filterIndexed {i,_->i%2==0}.map {it.copy(q=1.4f)} else bands,
+        extra,extra,repeats)
+    ToolSheet(fx.title,{pick=null}) {
+        Text("试听选段开头最多 8 秒，应用后可撤销。",style=MaterialTheme.typography.bodySmall)
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            OutlinedButton({pick=null},Modifier.weight(1f)){Text("返回")}
+            FilledTonalButton({s.applyFx(fx,value,true,settings)},Modifier.weight(1f)){Text("试听")}
+            Button({prefs.edit().putFloat(fx.name,value).apply();close();s.applyFx(fx,value,false,settings)},Modifier.weight(1f)){Text("应用")}
+        }
+        if(fx.min<fx.max) {
+            Text("%.2f".format(value)+" "+fx.unit)
+            Slider(value,{value=it},valueRange=fx.min..fx.max)
+        }
+        when(fx) {
+            Effect.LUFS -> Adjust("上限 dBTP",extra,-6f..0f){extra=it}
+            Effect.AUTOMATE -> Adjust("结束 dB",extra,-60f..18f){extra=it}
+            Effect.LOOP -> {
+                Text("重复 $repeats 次")
+                Slider(repeats.toFloat(),{repeats=it.roundToInt()},valueRange=1f..12f,steps=10)
+            }
+            Effect.GRAPHIC -> {
+                Tools {
+                    for(n in listOf(10,20)) FilterChip(count==n,{count=n},{Text("$n 段")})
+                    TextButton({bands=bands.map {it.copy(gain=0f)}}) {Text("归零")}
+                }
+                for((i,b) in bands.withIndex()) if(count==20 || i%2==0) {
+                    Adjust("${b.frequency.toInt()} Hz",b.gain,-18f..18f) {v->
+                        bands=bands.toMutableList().apply{set(i,b.copy(gain=v))}
+                    }
+                }
+            }
+            Effect.PARAMETRIC -> {
+                val b=bands[selected]
+                fun change(v:EqBand){bands=bands.toMutableList().apply {set(selected,v)}}
+                Tools {
+                    bands.indices.forEach {i->FilterChip(selected==i,{selected=i},{Text("段 ${i+1}")})}
+                    if(bands.size<12)TextButton({bands=bands+EqBand(500f,0f);selected=bands.lastIndex}) { Text("添加") }
+                    if(bands.size>1)TextButton({bands=bands.filterIndexed {i,_->i!=selected}; selected=0}) {Text("移除")}
+                }
+                Tools {
+                    listOf("峰值","低通","高通").forEachIndexed { i,n ->
+                        FilterChip(b.type==i,{change(b.copy(type=i))},{Text(n)})
+                    }
+                }
+                Text("中心频率  ${b.frequency.toInt()} Hz")
+                Slider(log10(b.frequency),{change(b.copy(frequency=10f.pow(it)))},valueRange=log10(20f)..log10(20000f))
+                if(b.type==0)Adjust("增益 dB",b.gain,-24f..24f) {change(b.copy(gain=it))}
+                Adjust("Q",b.q,.2f..12f){change(b.copy(q=it))}
+            }
+            Effect.VOICE -> Text("RNNoise 逐声道处理，适用于含环境噪声的语音。")
+            Effect.STRETCH -> Text("1.5 倍会缩短时长，并尽量保留原始音高。")
+            Effect.SILENCE -> Text("移除持续至少 0.2 秒且低于阈值的静音。")
+            else -> Unit
+        }
+        var preset by remember {mutableStateOf("")}
+        var names by remember {mutableStateOf(prefs.getStringSet("names_"+fx.name,emptySet()).orEmpty().toList())}
+        OutlinedTextField(preset,{preset=it.take(28)},singleLine=true,label={Text("自定义预设")},
+            trailingIcon={TextButton({
+                if(preset.isNotBlank()) {
+                    names=(names+preset).distinct()
+                    val text=listOf(value,extra,repeats,count).joinToString(",")+"|"+bands.joinToString(";") {
+                        listOf(it.frequency,it.gain,it.q,it.type).joinToString(",")
+                    }
+                    prefs.edit().putStringSet("names_"+fx.name,names.toSet()).putString(fx.name+"_"+preset,text).apply()
+                }
+            }){Text("保存")}})
+        for(name in names) Row(verticalAlignment=Alignment.CenterVertically) {
+            TextButton({
+                val raw=prefs.getString(fx.name+"_"+name,null)?.split("|") ?: return@TextButton
+                val head=raw[0].split(",")
+                value=head[0].toFloat();extra=head[1].toFloat();repeats=head[2].toInt();count=head[3].toInt()
+                selected=0
+                bands=raw[1].split(";").map {v->val q=v.split(",");EqBand(q[0].toFloat(),q[1].toFloat(),q[2].toFloat(),q[3].toInt())}
+                preset=name
+            },Modifier.weight(1f)) {Text(name)}
+            TextButton({names=names-name;prefs.edit().remove(fx.name+"_"+name).putStringSet("names_"+fx.name,names.toSet()).apply()}){Text("删除")}
+        }
+    }
+}
+
+@Composable
+fun AnalysisSheet(s:Session,close:()->Unit) {
+    val a=s.report ?: return
+    val cs=MaterialTheme.colorScheme
+    var heat by remember { mutableStateOf(false) }
+    fun show(v:Double)=if(!v.isFinite() || v<=-155)"−∞" else "%.1f".format(v)
+    ToolSheet("选区与混音分析",close) {
+        Text("积分响度  ${show(a.lufs)} LUFS     真峰值  ${show(dbfs(a.truePeak))} dBTP")
+        Text("峰值  ${show(dbfs(a.peak))} dBFS     RMS  ${show(dbfs(a.rms))} dBFS")
+        Tools {
+            FilterChip(!heat,{heat=false},{Text("频率分布")})
+            FilterChip(heat,{heat=true},{Text("频谱图")})
+        }
+        Canvas(Modifier.fillMaxWidth().height(200.dp).background(cs.surfaceContainerHigh)) {
+            val h=size.height
+            fun amp(v:Float)=((dbfs(v.toDouble())+90)/90).toFloat().coerceIn(0f,1f)
+            if(heat) {
+                val w=size.width/a.spectrogram.size
+                a.spectrogram.forEachIndexed { i,b ->
+                    for(j in b.indices)drawRect(lerp(cs.surfaceContainerHigh,cs.primary,amp(b[j])),
+                        Offset(i*w,h*(63-j)/64),Size(w+1,h/64+1))
+                }
+            } else {
+                val w=size.width/64
+                for((i,y) in a.spectrum.withIndex()) drawRect(cs.primary,Offset(i*w,h*(1-amp(y))),Size(w*.83f,h*amp(y)))
+            }
+        }
+        Text(if(heat)"横轴为时间，纵轴从 23 Hz 到 24 kHz" else "23 Hz       100 Hz       1 kHz       5 kHz       24 kHz",
+            style=MaterialTheme.typography.labelMedium)
+        if(a.bpm>0)Button({s.commit(s.project.copy(bpm=a.bpm.toFloat()));s.commandSheet="节拍"}) {Text("采用估计速度 ${a.bpm} BPM")}
+        else Text("未找到稳定节拍")
+    }
+}
+
+@Composable
+fun TempoSheet(s:Session,close:()->Unit) {
+    var bpm by remember {mutableStateOf(s.project.bpm.roundToInt().toString())}
+    var beats by remember {mutableIntStateOf(s.project.beats)}
+    var unit by remember {mutableIntStateOf(s.project.beatUnit)}
+    var click by remember {mutableStateOf(false)}
+    var taps by remember {mutableStateOf(listOf<Long>())}
+    val speed=bpm.toIntOrNull()?.coerceIn(30,300) ?: 120
+    LaunchedEffect(click,speed,beats,unit) {
+        if(click) withContext(Dispatchers.IO) {
+            val tone=ToneGenerator(AudioManager.STREAM_MUSIC,55)
+            try {
+                val start=SystemClock.elapsedRealtime()
+                var n=0
+                while(isActive) {
+                    tone.startTone(if(n%beats==0)ToneGenerator.TONE_PROP_BEEP2 else ToneGenerator.TONE_PROP_BEEP,55)
+                    n++
+                    delay(max(1L,start+n*240000L/speed/unit-SystemClock.elapsedRealtime()))
+                }
+            } finally {tone.release()}
+        }
+    }
+    ToolSheet("节拍工具",close) {
+        OutlinedTextField(bpm,{bpm=it.filter(Char::isDigit).take(3)},singleLine=true,label={Text("速度 BPM")})
+        Slider(speed.toFloat(),{bpm=it.roundToInt().toString()},valueRange=30f..300f)
+        Tools {
+            for(sig in listOf(2 to 4,3 to 4,4 to 4,6 to 8,7 to 8)) FilterChip(sig==Pair(beats,unit),{beats=sig.first;unit=sig.second},{Text("${sig.first}/${sig.second}")})
+        }
+        Choices(listOf("点击打拍",if(click)"关节拍器" else "开节拍器","自动估算")) {
+            when(it) {
+                "点击打拍" -> {
+                    val now=SystemClock.elapsedRealtime()
+                    taps=if(taps.isEmpty() || now-taps.last()>2000)listOf(now) else (taps+now).takeLast(10)
+                    if(taps.size>1)bpm=(60000.0*(taps.size-1)/max(1L,now-taps.first())).roundToInt().coerceIn(30,300).toString()
+                }
+                "自动估算" -> if(s.project.duration>0){click=false;s.measure()}
+                else -> click=!click
+            }
+        }
+        ToggleRow("按节拍吸附",s.snap){s.snap=it}
+        Button({s.commit(s.project.copy(bpm=speed.toFloat(),beats=beats,beatUnit=unit));close()}){Text("应用到工程")}
+    }
+}

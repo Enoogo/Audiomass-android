@@ -57,8 +57,8 @@ fun Track.crossfade(id: Long): Track {
     val overlap=first.end-last.start
     require(overlap>=2) { "重叠过短" }
     return copy(clips=clips.map { when(it.id) {
-        first.id -> it.copy(fadeOut=overlap-1)
-        last.id -> it.copy(fadeIn=overlap-1)
+        first.id -> if(first.crossTo==last.id) it.copy(fadeOut=0,crossTo=0) else it.copy(fadeOut=overlap-1,crossTo=last.id)
+        last.id -> it.copy(fadeIn=if(first.crossTo==last.id) 0 else overlap-1)
         else -> it
     } })
 }

@@ -12,7 +12,7 @@ import kotlin.math.*
 enum class Format(val extension: String,val mime: String) {
     WAV("wav","audio/wav"), FLAC("flac","audio/flac"), M4A("m4a","audio/mp4a-latm"),
     MP3("mp3","audio/mpeg"), AMSS("amss","application/x-audiomass-session");
-    fun available()=this==WAV || this==AMSS || runCatching {
+    fun available()=this==WAV || this==AMSS || this==MP3 || runCatching {
         MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any {
             it.isEncoder && it.supportedTypes.contains(mime)
         }
@@ -23,6 +23,7 @@ data class Spec(val format: Format=Format.WAV,val channels: Int=2,val bits: Int=
 
 private fun encode(file: File,spec: Spec,mixer: Mixer,span: Span,progress: (Long)->Unit) {
     val type=spec.format
+    if(type==Format.MP3) return NativeAudio.mp3(file,spec,mixer,span,progress)
     if(type==Format.WAV) {
         file.outputStream().buffered().use { wav(it,mixer,span,spec.channels,spec.bits,spec.dither,progress) }
         return
@@ -111,7 +112,8 @@ private fun encode(file: File,spec: Spec,mixer: Mixer,span: Span,progress: (Long
 }
 
 fun Session.export(uri: Uri,spec: Spec) = task("准备导出") {
-    val p=project
+    val p=project.copy(view=ViewState(index,selected,cursor,range?.start ?: cursor,
+        (timelineDp/seconds(visible)).toFloat(),laneHeight.toFloat()))
     val span=if(spec.selection)range!! else Span(0,p.duration)
     withContext(Dispatchers.IO) {
         val job=coroutineContext.job
@@ -143,7 +145,9 @@ fun Session.export(uri: Uri,spec: Spec) = task("准备导出") {
             } ?: error("无法写入所选位置")
         } finally { temp.delete() }
     }
-    status="已导出 ${spec.format.extension.uppercase()}"
+    sharedFile=uri
+    shareMime=if(spec.format==Format.M4A)"audio/mp4" else spec.format.mime
+    status="已导出 ${spec.format.extension.uppercase()}，可在项目页分享"
 }
 
 @SuppressLint("MissingPermission")
@@ -152,6 +156,7 @@ fun Session.record() {
     val armed=project.tracks.indexOfFirst { it.armed }
     val start=cursor
     recording=true
+    inputPeak=0f
     recorded=0
     task("麦克风录音") {
         try {
@@ -182,7 +187,9 @@ fun Session.record() {
                             for(i in 0 until n) { val v=block[i]/32768f; conversion.push(v,v) }
                             if(++tick%5==0) {
                                 val count=out.count
-                                withContext(Dispatchers.Main) { recorded=count }
+                                var peak=0f
+                                for(i in 0 until n)peak=max(peak,abs(block[i]/32768f))
+                                withContext(Dispatchers.Main) { recorded=count;inputPeak=peak }
                             }
                         }
                         ensureActive()

@@ -20,9 +20,15 @@ fun time(value: Long): String {
 
 class Session(val app: Application) : AndroidViewModel(app) {
     val dir = File(app.filesDir,"sources").apply { mkdirs() }
-    val engine: AudioEngine = AndroidEngine(app,dir)
+    val engine: AudioEngine = AndroidEngine(app,dir) { values ->
+        viewModelScope.launch(Dispatchers.Main.immediate) { levels=values }
+    }
     var recording by mutableStateOf(false)
     var recorded by mutableLongStateOf(0)
+    var inputPeak by mutableFloatStateOf(0f)
+    var openEditor by mutableStateOf(false)
+    var sharedFile by mutableStateOf<Uri?>(null)
+    var shareMime="audio/*"
     var draftRevision by mutableIntStateOf(0)
     var project by mutableStateOf(Project())
         private set
@@ -39,6 +45,23 @@ class Session(val app: Application) : AndroidViewModel(app) {
     var cursor by mutableLongStateOf(0)
     var range by mutableStateOf<Span?>(null)
     var loop by mutableStateOf(false)
+    var snap by mutableStateOf(false)
+    var follow by mutableStateOf(true)
+    var rulers by mutableStateOf(true)
+    var separators by mutableStateOf(true)
+    var laneHeight by mutableIntStateOf(100)
+    var timelineDp=360f
+    var activePage by mutableStateOf("项目")
+    var commandSheet by mutableStateOf("")
+    var report by mutableStateOf<Report?>(null)
+    var tagEdit by mutableStateOf<TagEdit?>(null)
+    var pendingExport=Spec()
+    var levels by mutableStateOf(floatArrayOf(0f,0f))
+    fun grid(frame:Long):Long {
+        if(!snap)return frame
+        val step=RATE*60.0/project.bpm*4/project.beatUnit
+        return ((frame/step).roundToLong()*step).roundToLong().coerceAtLeast(0)
+    }
     var playing by mutableStateOf(false)
     var busy by mutableStateOf("")
     var status by mutableStateOf("")
@@ -104,6 +127,21 @@ class Session(val app: Application) : AndroidViewModel(app) {
         select(0)
     }
     fun update(t: Track) { commit(project.replace(index,t)) }
+    fun importShared(items:List<Uri>)=task("导入分享的音频") {
+        val added=items.mapIndexed { i,uri ->
+            busy="正在导入 ${i+1} / ${items.size}"
+            val source=engine.decode(uri)
+            val name=withContext(Dispatchers.IO) {
+                runCatching {app.contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use {
+                    if(it.moveToFirst())it.getString(0) else null
+                }}.getOrNull()
+            } ?: "音频 ${i+1}"
+            Track(name,listOf(Clip(id(),source)))
+        }
+        val i=project.tracks.size
+        commit(project.copy(tracks=project.tracks+added))
+        select(i);cursor=0;range=null;openEditor=true
+    }
     fun openAudio(uri: Uri, append: Boolean, done: ()->Unit) = task("正在解码") {
         val source=engine.decode(uri)
         val name=withContext(Dispatchers.IO) {
@@ -111,7 +149,7 @@ class Session(val app: Application) : AndroidViewModel(app) {
                 if (it.moveToFirst()) it.getString(0) else null
             } }.getOrNull() ?: "音频 ${project.tracks.size+1}"
         }
-        val clip=Clip(id(),source,if(append) track?.clips?.maxOfOrNull { it.end } ?: 0 else 0)
+        val clip=Clip(id(),source,if(append) track?.clips?.maxOfOrNull { it.end } ?: 0 else 0,name=name)
         if (append && track!=null) {
             update(track!!.copy(clips=track!!.clips+clip))
             select(index,clip.id)
@@ -145,7 +183,12 @@ class Session(val app: Application) : AndroidViewModel(app) {
                 old?.join()
                 engine.play(snapshot,Span(begin,span.end),loop) { frame ->
                     viewModelScope.launch(Dispatchers.Main.immediate) {
-                        if(token==generation) cursor=frame
+                        if(token==generation) {
+                            cursor=frame
+                            if(follow && frame !in viewStart until viewStart+visible) {
+                                viewStart=(frame-visible/5).coerceIn(0,max(0L,project.duration-visible))
+                            }
+                        }
                     }
                 }
                 if(token==generation) cursor=span.start

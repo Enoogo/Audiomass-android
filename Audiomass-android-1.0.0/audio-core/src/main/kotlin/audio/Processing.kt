@@ -5,6 +5,11 @@ import kotlin.math.*
 import kotlin.random.Random
 
 enum class Effect(val title: String,val unit: String="",val min: Float=0f,val max: Float=0f,val initial: Float=0f) {
+    VOICE("语音降噪"), LUFS("响度归一化","LUFS",-36f,-5f,-14f), GRAPHIC("图示均衡"), PARAMETRIC("参数均衡"),
+    STRETCH("保调变速","倍",.5f,2f,1.25f), LOOP("无缝循环","ms",5f,500f,50f),
+    DECLICK("去咔嗒","阈值",.03f,.9f,.3f), REPAIR("接缝修复","阈值",.015f,.8f,.18f),
+    SILENCE("移除静音","dB",-80f,-20f,-48f), AUTOMATE("增益包络","起始 dB",-60f,18f,-12f),
+    LEFT("仅取左声道"), RIGHT("仅取右声道"),
     GAIN("增益","dB",-36f,18f,3f), IN("淡入"), OUT("淡出"), NORMAL("峰值归一化","dB",-12f,0f,-1f),
     RMS("RMS 归一化","dB",-36f,-6f,-18f), COMPRESS("压缩","dB",-48f,0f,-18f),
     LIMIT("硬限幅","dB",-24f,0f,-3f), REVERSE("反转"), INVERT("极性反转"),

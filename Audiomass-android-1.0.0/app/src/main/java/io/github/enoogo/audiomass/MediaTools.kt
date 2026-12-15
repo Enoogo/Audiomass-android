@@ -18,7 +18,7 @@ import kotlin.math.*
 fun writeSession(p: Project,dir: File,file: File,checkCancel: ()->Unit) {
     val markers=JSONArray()
     p.markers.forEachIndexed { i,m ->
-        markers.put(JSONObject().put("id","m${i+1}").put("time",seconds(m.frame)).put("name",m.name))
+        markers.put(JSONObject().put("id","m${i+1}").put("time",seconds(m.frame)).put("name",m.name).put("color",m.color).put("loop",m.loop))
     }
     saveAmss(p,dir,file,markers.toString().toByteArray(),checkCancel)
 }
@@ -43,24 +43,38 @@ fun Session.load(uri: Uri)=task("导入多轨工程") {
             val markers=if(bytes.isEmpty()) JSONArray() else JSONArray(String(bytes))
             project.copy(markers=List(markers.length()) { i ->
                 val m=markers.getJSONObject(i)
-                Marker(frames(m.getDouble("time")).coerceIn(0,project.duration),m.optString("name","标记"))
+                Marker(frames(m.getDouble("time")).coerceIn(0,project.duration),m.optString("name","标记"),
+                    m.optString("color","#EE9B48"),m.optBoolean("loop",false))
             })
         } finally { temp.delete() }
     }
-    commit(p);select(0);cursor=0;range=null;zoom=1f;viewStart=0
+    commit(p)
+    val selectedTrack=p.tracks.indexOfFirst { t -> t.clips.any { it.id==p.view.selected } }
+    select(if(selectedTrack>=0)selectedTrack else p.view.track,p.view.selected.takeIf {selectedTrack>=0})
+    range=null
+    cursor=p.view.playhead.coerceIn(0,p.duration)
+    laneHeight=p.view.rowHeight.roundToInt()
+    zoom=(seconds(p.duration)*p.view.pixelsPerSecond/timelineDp).toFloat().coerceIn(1f,8192f)
+    viewStart=(cursor-visible/2).coerceIn(0,max(0L,p.duration-visible))
     status="工程已打开"
 }
 
-private fun Session.applyFx(effect: Effect,value: Float,preview: Boolean) = task(if(preview)"效果试听" else "正在应用效果") {
+fun Session.applyFx(effect: Effect,value: Float,preview: Boolean,opts: FxSettings=FxSettings()) = task(if(preview)"效果试听" else "正在应用效果") {
     val orig=clip ?: error("请先选择片段")
     val t=track!!
     val part=piece()
     val c=if(preview) part.copy(length=min(part.length,8L*RATE)) else part
     val source=withContext(Dispatchers.IO) {
         val job=coroutineContext.job
-        processClip(dir,c,effect,value) { job.ensureActive() }
+        when(effect) {
+            Effect.VOICE -> NativeAudio.voice(dir,c) { job.ensureActive() }
+            Effect.GRAPHIC, Effect.PARAMETRIC, Effect.LUFS, Effect.STRETCH, Effect.SILENCE, Effect.LOOP,
+            Effect.DECLICK, Effect.REPAIR, Effect.AUTOMATE, Effect.LEFT, Effect.RIGHT ->
+                studioEffect(dir,c,effect,value,opts) { job.ensureActive() }
+            else -> processClip(dir,c,effect,value) { job.ensureActive() }
+        }
     }
-    val result=Clip(id(),source,c.start,fadeIn=c.fadeIn,fadeOut=c.fadeOut,gain=c.gain)
+    val result=Clip(id(),source,c.start,fadeIn=c.fadeIn,fadeOut=c.fadeOut,gain=c.gain,name=c.name)
     if(preview) {
         try {
             val tmp=Project(listOf(Track("试听",listOf(result.copy(start=0)))))
@@ -88,23 +102,14 @@ private fun Session.applyFx(effect: Effect,value: Float,preview: Boolean) = task
     }
 }
 
-private fun Session.measure()=task("分析电平") {
+fun Session.measure() = task("正在计算响度与频谱") {
     val span=range ?: Span(0,project.duration)
-    val m=withContext(Dispatchers.IO) {
-        val meter=Meter()
-        val x=FloatArray(BLOCK*2)
-        Mixer(project,DiskReader(dir)).use { mix ->
-            var pos=span.start
-            while(pos<span.end) {
-                ensureActive()
-                val n=min(span.end-pos,BLOCK.toLong()).toInt()
-                mix.render(pos,n,x);meter.measure(x,n);pos+=n
-            }
-        }
-        meter
+    val snapshot=project
+    report=withContext(Dispatchers.IO) {
+        val job=coroutineContext.job
+        Mixer(snapshot,DiskReader(dir)).use { mix -> analyze(mix,span) { job.ensureActive() } }
     }
-    fun db(x: Float)=if(x<1e-7f)"−∞" else "%.1f".format(20*log10(x))
-    status="峰值 ${db(m.peak)} dBFS    RMS ${db(m.rms)} dBFS"
+    commandSheet="分析"
 }
 
 @Composable
@@ -113,54 +118,44 @@ fun MediaTools(s: Session,home: Boolean) {
         if(it) s.record() else s.status="未获得麦克风权限，原工程未改变"
     }
     val load=rememberLauncherForActivityResult(OpenDocument()) { if(it!=null)s.load(it) }
-    var effect by remember { mutableStateOf(false) }
-    var export by remember { mutableStateOf(false) }
-    var spec by remember { mutableStateOf(Spec()) }
-    val target=rememberLauncherForActivityResult(CreateDocument("application/octet-stream")) {
-        if(it!=null) s.export(it,spec)
-    }
-    Tools {
-        FilledTonalButton({permission.launch(android.Manifest.permission.RECORD_AUDIO)}) {
-            Text(if(s.project.tracks.any { it.armed }) "录入待录轨" else "录音",color=MaterialTheme.colorScheme.error)
-        }
-        if(!home) OutlinedButton({effect=true},enabled=s.clip!=null) {Text("效果器")}
-        if(s.project.duration>0) Button({export=true}) {Text("导出")}
-        if(home) {
-            OutlinedButton({load.launch(arrayOf("*/*"))}) {Text("打开 .amss")}
-        } else OutlinedButton({s.measure()},enabled=s.project.duration>0) {Text("电平分析")}
-    }
-    if(home) TextButton({s.demo()}) {Text("加入双轨示例")}
-    if(effect) EffectPanel(s) {effect=false}
-    if(export) ExportPanel(s,{export=false}) { name,v ->
-        spec=v
-        export=false
-        target.launch(name+"."+v.format.extension)
-    }
-}
 
-@Composable
-private fun EffectPanel(s: Session,close: ()->Unit) {
-    var fx by remember { mutableStateOf(Effect.GAIN) }
-    val prefs=remember { s.app.getSharedPreferences("effects",0) }
-    var value by remember(fx) { mutableFloatStateOf(prefs.getFloat(fx.name,fx.initial)) }
-    AlertDialog(onDismissRequest=close,title={Text("片段效果")},text={
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-            Text("作用于所选片段与选区重合的部分，试听最多 8 秒。",style=MaterialTheme.typography.bodySmall)
-            Effect.entries.chunked(2).forEach { row ->
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                    for(item in row) FilterChip(fx==item,{fx=item},{Text(item.title)},Modifier.weight(1f))
-                }
-            }
-            if(fx.min<fx.max) {
-                Text(fx.title+"  "+"%.2f".format(value)+" "+fx.unit)
-                Slider(value,{value=it},valueRange=fx.min..fx.max)
-                TextButton({value=fx.initial}) {Text("恢复默认值")}
-            }
+    val target=rememberLauncherForActivityResult(StartActivityForResult()) { result ->
+        if(result.resultCode==android.app.Activity.RESULT_OK) result.data?.data?.let { s.export(it,s.pendingExport) }
+    }
+    if(home) {
+        Tools {
+            FilledTonalButton({permission.launch(android.Manifest.permission.RECORD_AUDIO)}) { Text("录音") }
+            OutlinedButton({load.launch(arrayOf("*/*"))}) {Text("打开工程")}
+            TextButton({s.demo()}) {Text("双轨示例")}
         }
-    },confirmButton={
-        TextButton({s.applyFx(fx,value,true)}) {Text("试听")}
-        Button({prefs.edit().putFloat(fx.name,value).apply(); close(); s.applyFx(fx,value,false)}) {Text("应用")}
-    },dismissButton={TextButton(close){Text("关闭")}})
+        Tools {
+            OutlinedButton({s.commandSheet="网址"}) {Text("从网址导入")}
+            OutlinedButton({s.commandSheet="标签"}) {Text("ID3 标签")}
+            if(s.project.duration>0) TextButton({s.commandSheet="导出"}) {Text("导出")}
+        }
+        HomeExtras(s)
+    } else {
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+            listOf("剪辑","效果","混音","更多").forEach { name ->
+                TextButton({s.commandSheet=name},Modifier.weight(1f),enabled=name!="效果" || s.clip!=null,
+                    contentPadding=PaddingValues(0.dp)) {Text(name)}
+            }
+            TextButton({s.commandSheet="导出"},Modifier.weight(1f),enabled=s.project.duration>0,contentPadding=PaddingValues(0.dp)) {Text("导出")}
+        }
+        StudioPanels(s)
+    }
+    if(s.commandSheet=="导出") ExportPanel(s,{s.commandSheet=""}) { name,v ->
+        s.pendingExport=v
+        s.commandSheet=""
+        val mime=if(v.format==Format.M4A)"audio/mp4" else v.format.mime
+        val suffix="."+v.format.extension
+        val fileName=if(name.endsWith(suffix,true))name else name+suffix
+        target.launch(android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(android.content.Intent.CATEGORY_OPENABLE)
+            type=mime
+            putExtra(android.content.Intent.EXTRA_TITLE,fileName)
+        })
+    }
 }
 
 @Composable

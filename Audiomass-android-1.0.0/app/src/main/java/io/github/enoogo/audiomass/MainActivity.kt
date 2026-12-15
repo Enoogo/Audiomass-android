@@ -1,6 +1,9 @@
 package io.github.enoogo.audiomass
 
 import android.os.Bundle
+import android.content.Intent
+import android.net.Uri
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -27,6 +30,39 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent { Studio(session) }
+        if(savedInstanceState==null) receive(intent)
+    }
+    @Suppress("DEPRECATION")
+    private fun receive(input:Intent) {
+        val items=when(input.action) {
+            Intent.ACTION_VIEW -> listOfNotNull(input.data)
+            Intent.ACTION_SEND -> listOfNotNull(input.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
+            Intent.ACTION_SEND_MULTIPLE -> input.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
+            else -> emptyList()
+        }.filter { it.scheme=="content" }.distinct().take(32)
+        if(items.isNotEmpty())session.importShared(items)
+    }
+    override fun dispatchKeyEvent(event:KeyEvent):Boolean {
+        if(session.activePage!="项目" && session.busy.isEmpty() && session.commandSheet.isEmpty() &&
+            event.action==KeyEvent.ACTION_DOWN && event.repeatCount==0) {
+            when(event.keyCode) {
+                KeyEvent.KEYCODE_SPACE -> session.toggle()
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> session.toggle()
+                KeyEvent.KEYCODE_MOVE_HOME -> session.seek(0)
+                KeyEvent.KEYCODE_MOVE_END -> session.seek(session.project.duration)
+                else -> if(event.isCtrlPressed || event.isShiftPressed) when(event.keyCode) {
+                    KeyEvent.KEYCODE_Z -> if(event.isCtrlPressed && event.isShiftPressed)session.redo() else session.undo()
+                    KeyEvent.KEYCODE_Y -> session.redo()
+                    KeyEvent.KEYCODE_C -> session.command("复制")
+                    KeyEvent.KEYCODE_X -> session.command("剪切")
+                    KeyEvent.KEYCODE_V -> session.command("粘贴")
+                    KeyEvent.KEYCODE_A -> session.clip?.let {session.range=audio.Span(it.start,it.end)}
+                    else -> return super.dispatchKeyEvent(event)
+                } else return super.dispatchKeyEvent(event)
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 }
 
@@ -52,8 +88,15 @@ fun Studio(s: Session) {
     var about by remember { mutableStateOf(false) }
     val pages = listOf("项目", "编辑", "多轨")
     val current = back?.destination?.route ?: pages.first()
+    LaunchedEffect(current) { s.commandSheet="";s.activePage=current }
     fun go(page: String) {
         nav.navigate(page) { popUpTo(pages.first()); launchSingleTop = true }
+    }
+    LaunchedEffect(s.openEditor) {
+        if(s.openEditor) {
+            s.openEditor=false
+            go(if(s.project.tracks.size>1)"多轨" else "编辑")
+        }
     }
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) night else day) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -91,7 +134,11 @@ fun Studio(s: Session) {
         if (s.busy.isNotEmpty()) AlertDialog(onDismissRequest = {},title={ Text(s.busy) },
             text={ Column {
                 if(s.recording) Text(time(s.recorded),style=MaterialTheme.typography.headlineLarge,color=MaterialTheme.colorScheme.error)
-                LinearProgressIndicator(Modifier.fillMaxWidth())
+                if(s.recording) {
+                    Text("麦克风电平")
+                    LinearProgressIndicator(progress={s.inputPeak},modifier=Modifier.fillMaxWidth(),
+                        color=if(s.inputPeak>.98f)MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+                } else LinearProgressIndicator(Modifier.fillMaxWidth())
             } },
             confirmButton={
                 if(s.recording) Button({s.recording=false}) { Text("停止并保留") }
@@ -99,8 +146,8 @@ fun Studio(s: Session) {
             },dismissButton={ if(s.recording) TextButton(s::cancel) { Text("放弃录音") } })
         if (s.status.isNotBlank()) {
             LaunchedEffect(s.status) { kotlinx.coroutines.delay(3600); s.status="" }
-            androidx.compose.ui.window.Popup(alignment=androidx.compose.ui.Alignment.BottomCenter) {
-                Snackbar(Modifier.padding(bottom=98.dp,start=12.dp,end=12.dp)) { Text(s.status) }
+            Box(Modifier.fillMaxSize(),contentAlignment=androidx.compose.ui.Alignment.TopCenter) {
+                Snackbar(Modifier.statusBarsPadding().padding(top=48.dp,start=12.dp,end=12.dp)) { Text(s.status) }
             }
         }
     }
@@ -130,11 +177,11 @@ private fun PageIcon(index: Int) {
 private fun Notices(close: () -> Unit) {
     val context = LocalContext.current
     val info = remember {
-        listOf("LICENSE", "THIRD_PARTY_NOTICES.md", "NOTICE.md").joinToString("\n\n") {
+        listOf("LICENSE", "THIRD_PARTY_NOTICES.md", "NOTICE.md", "LAME-LGPL.txt", "RNNoise-BSD.txt").joinToString("\n\n") {
             runCatching { context.assets.open(it).bufferedReader().use { reader -> reader.readText() } }.getOrDefault("")
         }
     }
-    AlertDialog(onDismissRequest = close, title = { Text("AudioMass 1.0.0") },
+    AlertDialog(onDismissRequest = close, title = { Text("AudioMass 1.1.0") },
         text = { SelectionContainerText("原作 github.com/pkalogiros/audiomass\n安卓版本 github.com/Enoogo/Audiomass-android\n\n" + info) },
         confirmButton = { TextButton(close) { Text("关闭") } })
 }
