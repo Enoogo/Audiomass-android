@@ -1,5 +1,8 @@
 package io.github.enoogo.audiomass
 
+import audio.tr
+import audio.bilingual
+
 import audio.*
 import java.io.File
 import kotlin.math.*
@@ -7,23 +10,23 @@ import org.json.*
 import kotlinx.coroutines.*
 
 fun Session.guard(block: ()->Unit) {
-    try { block() } catch (e: Exception) { status=e.message ?: "无法完成编辑" }
+    try { block() } catch (e: Exception) { status=e.message ?: tr("无法完成编辑") }
 }
 fun Session.piece(): Clip {
-    val c=clip ?: error("请先选择片段")
+    val c=clip ?: error(tr("请先选择片段"))
     val span=range ?: return c
-    val x=c.overlap(span) ?: error("选区未覆盖所选片段")
+    val x=c.overlap(span) ?: error(tr("选区未覆盖所选片段"))
     return c.slice(x.start,x.end)
 }
 fun Session.editClip(change: (Clip)->Clip) {
-    val t=track ?: error("请先选择轨道")
-    val c=clip ?: error("请先选择片段")
+    val t=track ?: error(tr("请先选择轨道"))
+    val c=clip ?: error(tr("请先选择片段"))
     val new=change(c)
     update(t.copy(clips=t.clips.map { if(it.id==c.id)new else it }))
     select(index,new.id)
 }
 fun Session.command(name: String) = guard {
-    val t=track ?: error("请先选择轨道")
+    val t=track ?: error(tr("请先选择轨道"))
     when(name) {
         "分割" -> {
             val key=id()
@@ -31,7 +34,7 @@ fun Session.command(name: String) = guard {
         }
         "复制","剪切","删除" -> {
             val part=piece()
-            if(name!="删除") { clipboard=part; status="已复制 ${time(part.length)}" }
+            if(name!="删除") { clipboard=part; status=bilingual("已复制 ${time(part.length)}","Copied ${time(part.length)}") }
             if(name!="复制") {
                 val cut=t.copy(clips=listOf(clip!!)).remove(Span(part.start,part.end),false,::id)
                 val others=t.clips.filter { it.id!=selected }
@@ -44,13 +47,13 @@ fun Session.command(name: String) = guard {
             }
         }
         "保留选区" -> {
-            require(range!=null) { "请先设置选区" }
+            require(range!=null) { tr("请先设置选区") }
             val part=piece()
             editClip { part.copy(start=it.start) }
             cursor=clip!!.start
         }
         "粘贴" -> {
-            val p=clipboard ?: error("剪贴板为空")
+            val p=clipboard ?: error(tr("剪贴板为空"))
             val where=cursor
             update(t.insert(where,p.length,p,::id))
             select(index,track!!.clips.first { it.start==where }.id)
@@ -62,10 +65,10 @@ fun Session.command(name: String) = guard {
             update(t.copy(clips=t.clips+c)); select(index,c.id)
         }
         "交叉淡化" -> update(t.crossfade(selected))
-        "加标记" -> commit(project.copy(markers=project.markers+Marker(cursor,"标记 ${project.markers.size+1}")))
+        "加标记" -> commit(project.copy(markers=project.markers+Marker(cursor,bilingual("标记 ${project.markers.size+1}","Marker ${project.markers.size+1}"))))
         "上移","下移" -> {
             val to=index+if(name=="上移") -1 else 1
-            require(to in project.tracks.indices) { "已到边界" }
+            require(to in project.tracks.indices) { tr("已到边界") }
             val key=selected
             commit(project.copy(tracks=project.tracks.toMutableList().apply { add(to,removeAt(index)) }))
             select(to,key)
@@ -85,9 +88,9 @@ fun Session.transform(factor: Float, anchor: Float=0.5f, shift: Float=0f) {
 }
 fun Session.snapZero() {
     val c=clip ?: return
-    if (cursor !in c.start until c.end) { status="指针不在片段上";return }
+    if (cursor !in c.start until c.end) { status=tr("指针不在片段上");return }
     val center=cursor
-    task("查找过零点") {
+    task(tr("查找过零点")) {
         cursor=withContext(Dispatchers.IO) {
             val a=max(c.start,center-1024)
             val n=min(c.end-a,2048L).toInt()
@@ -111,19 +114,19 @@ private fun Project.json(): JSONObject {
         .put("markers",JSONArray(markers.map { JSONArray(listOf(it.frame,it.name,it.color,it.loop)) }))
 }
 val Session.drafts get()=File(app.filesDir,"drafts").apply { mkdirs() }
-fun Session.saveDraft(title: String) = task("保存草稿") {
+fun Session.saveDraft(title: String) = task(tr("保存草稿")) {
     val p=project
-    val safe=title.trim().replace(Regex("[^a-zA-Z0-9一-龥 _-]"),"_").take(50).ifBlank { "工程" }
+    val safe=title.trim().replace(Regex("[^a-zA-Z0-9一-龥 _-]"),"_").take(50).ifBlank { tr("工程") }
     withContext(Dispatchers.IO) {
         val file=File(drafts,"$safe-${System.currentTimeMillis()}.json")
         val tmp=File(drafts,"draft.tmp")
         tmp.writeText(p.json().toString())
-        check(tmp.renameTo(file)) { "保存失败" }
+        check(tmp.renameTo(file)) { tr("保存失败") }
     }
     draftRevision++
-    status="草稿已保存"
+    status=tr("草稿已保存")
 }
-fun Session.restoreDraft(file: File) = task("打开草稿") {
+fun Session.restoreDraft(file: File) = task(tr("打开草稿")) {
     val loaded=withContext(Dispatchers.IO) {
         val data=JSONObject(file.readText())
         require(data.getInt("version")==1)
@@ -135,7 +138,7 @@ fun Session.restoreDraft(file: File) = task("打开草稿") {
             Track(t.getString("name"),List(cs.length()) { j ->
                 val c=cs.getJSONArray(j)
                 val source=Source(c.getString(1),c.getLong(2))
-                require(source.id=="silence" || File(dir,source.id+".pcm").length()==source.length*8) { "素材缺失" }
+                require(source.id=="silence" || File(dir,source.id+".pcm").length()==source.length*8) { tr("素材缺失") }
                 Clip(c.getLong(0),source,c.getLong(3),c.getLong(4),c.getLong(5),c.getLong(6),c.getLong(7),c.getDouble(8).toFloat(),c.optString(9,""),c.optLong(10,0))
             },t.getDouble("volume").toFloat(),t.getDouble("pan").toFloat(),t.getBoolean("mute"),t.getBoolean("solo"),t.getBoolean("arm"),t.optDouble("height",1.0).toFloat())
         },data.getDouble("master").toFloat(),List(marks.length()) {
@@ -144,5 +147,5 @@ fun Session.restoreDraft(file: File) = task("打开草稿") {
         },data.optDouble("bpm",120.0).toFloat(),data.optInt("beats",4),data.optInt("unit",4))
     }
     commit(loaded); select(0); range=null; cursor=0
-    status="已打开草稿，可撤销恢复原工程"
+    status=tr("已打开草稿，可撤销恢复原工程")
 }

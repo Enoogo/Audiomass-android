@@ -27,14 +27,14 @@ fun readTags(input:InputStream):Tags {
     val stream=DataInputStream(input)
     val magic=ByteArray(3).also {stream.readFully(it)}
     if(String(magic)!="ID3") {
-        require(magic[0].toInt()==-1 && (magic[1].toInt() and 224)==224) { "未识别到 MP3 帧" }
+        require(magic[0].toInt()==-1 && (magic[1].toInt() and 224)==224) { tr("未识别到 MP3 帧") }
         return Tags(3,0,emptyMap(),null,emptyList())
     }
     val version=stream.readUnsignedByte()
     stream.readUnsignedByte()
-    require(version in 3..4 && stream.readUnsignedByte()==0) { "此 ID3 版本或扩展标志暂不支持编辑" }
+    require(version in 3..4 && stream.readUnsignedByte()==0) { tr("此 ID3 版本或扩展标志暂不支持编辑") }
     val size=stream.number(true)
-    require(size in 0..MAX_TAG) { "标签超过 16 MiB" }
+    require(size in 0..MAX_TAG) { tr("标签超过 16 MiB") }
     val body=DataInputStream(ByteArrayInputStream(ByteArray(size).also {stream.readFully(it)}))
     val fields=linkedMapOf<String,String>()
     var picture:ByteArray?=null
@@ -51,7 +51,7 @@ fun readTags(input:InputStream):Tags {
         val key=if(id=="TDRC")"TYER" else id
         if(flags==0 && n>0 && (key in tagNames || key=="APIC")) {
             val enc=bytes[0].toInt()
-            val cs=when(enc){0->Charsets.ISO_8859_1;1->Charsets.UTF_16;2->Charsets.UTF_16BE;3->Charsets.UTF_8;else->error("无效标签字符集")}
+            val cs=when(enc){0->Charsets.ISO_8859_1;1->Charsets.UTF_16;2->Charsets.UTF_16BE;3->Charsets.UTF_8;else->error(tr("无效标签字符集"))}
             val step=if(enc in 1..2)2 else 1
             if(key=="APIC") {
                 val start=terminator(bytes,terminator(bytes,1,1)+1,step)

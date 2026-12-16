@@ -1,5 +1,8 @@
 package io.github.enoogo.audiomass
 
+import audio.tr
+import audio.bilingual
+
 import android.content.Context
 import android.media.*
 import android.net.Uri
@@ -11,11 +14,11 @@ import kotlin.math.*
 
 interface AudioEngine {
     suspend fun decode(uri: Uri): Source
-    suspend fun play(project: Project, range: Span, loop: Boolean, position: (Long)->Unit)
+    suspend fun play(project: Project, range: Span, loop: Boolean, live:(()->MixPlan)?=null,position: (Long)->Unit)
 }
 
-class AndroidEngine(private val context: Context, private val directory: File,
-                    private val meter:(FloatArray)->Unit) : AudioEngine {
+class AndroidEngine(private val context: Context, private val directory: File,private val analyzer:SpectrumFeed,
+                    private val meter:(FloatArray,FloatArray)->Unit) : AudioEngine {
     override suspend fun decode(uri: Uri): Source = withContext(Dispatchers.IO) {
         val ex = MediaExtractor()
         var temporary: File? = null
@@ -48,7 +51,7 @@ class AndroidEngine(private val context: Context, private val directory: File,
                             ensureActive()
                             val n=input.read(buf)
                             if (n < 0) break
-                            check(tmp.usableSpace > 16777216) { "存储空间不足" }
+                            check(tmp.usableSpace > 16777216) { tr("存储空间不足") }
                             out.write(buf,0,n)
                         }
                     }
@@ -57,7 +60,7 @@ class AndroidEngine(private val context: Context, private val directory: File,
             }
             val index = (0 until ex.trackCount).firstOrNull {
                 ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/")==true
-            } ?: error("文件中没有可读取的音轨")
+            } ?: error(tr("文件中没有可读取的音轨"))
             ex.selectTrack(index)
             val format = ex.getTrackFormat(index)
             val mime = format.getString(MediaFormat.KEY_MIME)!!
@@ -67,7 +70,7 @@ class AndroidEngine(private val context: Context, private val directory: File,
                 fun consume(data: ByteBuffer, fmt: MediaFormat) {
                     val sampleRate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                     val channels = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                    require(channels in 1..2) { "仅支持单声道和立体声" }
+                    require(channels in 1..2) { tr("仅支持单声道和立体声") }
                     if (rate != sampleRate) {
                         resampler?.finish()
                         resampler = Resampler(sampleRate, writer::append)
@@ -79,7 +82,7 @@ class AndroidEngine(private val context: Context, private val directory: File,
                         AudioFormat.ENCODING_PCM_FLOAT -> 4
                         AudioFormat.ENCODING_PCM_16BIT -> 2
                         AudioFormat.ENCODING_PCM_8BIT -> 1
-                        else -> error("设备返回了不支持的 PCM 精度")
+                        else -> error(tr("设备返回了不支持的 PCM 精度"))
                     }
                     data.order(ByteOrder.LITTLE_ENDIAN)
                     fun sample() = when(bytes) {
@@ -113,7 +116,7 @@ class AndroidEngine(private val context: Context, private val directory: File,
                         var idle = 0
                         while (true) {
                             ensureActive()
-                            check(idle++ < 1500) { "解码器超时" }
+                            check(idle++ < 1500) { tr("解码器超时") }
                             if (!eof) {
                                 val i = codec.dequeueInputBuffer(5000)
                                 if (i>=0) {
@@ -148,7 +151,7 @@ class AndroidEngine(private val context: Context, private val directory: File,
         } finally { ex.release(); temporary?.delete() }
     }
 
-    override suspend fun play(project: Project, range: Span, loop: Boolean, position: (Long)->Unit) =
+    override suspend fun play(project: Project, range: Span, loop: Boolean,live:(()->MixPlan)?, position: (Long)->Unit) =
         withContext(Dispatchers.IO) {
             val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
@@ -156,7 +159,7 @@ class AndroidEngine(private val context: Context, private val directory: File,
             val job = coroutineContext.job
             val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(attributes).setOnAudioFocusChangeListener { if (it < 0) job.cancel() }.build()
-            check(manager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) { "无法获取音频焦点" }
+            check(manager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) { tr("无法获取音频焦点") }
             try {
                 val size = max(AudioTrack.getMinBufferSize(RATE,AudioFormat.CHANNEL_OUT_STEREO,
                     AudioFormat.ENCODING_PCM_16BIT),8192)
@@ -176,13 +179,15 @@ class AndroidEngine(private val context: Context, private val directory: File,
                         do {
                             ensureActive()
                             val n = min(512L,range.end-cursor).toInt()
+                            mixer.live=live?.invoke()?.takeIf {it.project.tracks.size==project.tracks.size}
                             mixer.render(cursor,n,block)
+                            analyzer.offer(block,n)
                             for (i in 0 until n*2) pcm[i]=(block[i].coerceIn(-1f,1f)*32767).roundToInt().toShort()
                             var k=0
                             while (k<n*2) {
                                 ensureActive()
                                 val sent = track.write(pcm,k,n*2-k,AudioTrack.WRITE_BLOCKING)
-                                check(sent>0) { "播放设备已断开" }
+                                check(sent>0) { tr("播放设备已断开") }
                                 k+=sent
                             }
                             written+=n
@@ -194,7 +199,7 @@ class AndroidEngine(private val context: Context, private val directory: File,
                                 for(i in 0 until n) {
                                     l=max(l,abs(block[2*i]));r=max(r,abs(block[2*i+1]))
                                 }
-                                meter(floatArrayOf(l,r))
+                                meter(floatArrayOf(l,r),mixer.takePeaks())
                                 position(range.start+head%range.length)
                             }
                             if (cursor==range.end && loop) cursor=range.start

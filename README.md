@@ -2,7 +2,17 @@
 
 基于 [AudioMass](https://github.com/pkalogiros/audiomass) 功能设计的原生 Android 音频编辑器。界面采用 Kotlin、Jetpack Compose 和 Material 3。适用于 Android 8.0 及以上。
 
-[下载 1.1.0 APK](https://github.com/Enoogo/Audiomass-android/releases/download/v1.1.0/AudioMass-Android-1.1.0.apk) · [更新记录](https://github.com/Enoogo/Audiomass-android/releases/tag/v1.1.0) · [项目源码](Audiomass-android-1.0.0/) · [验收报告](Audiomass-android-1.0.0/docs/acceptance-1.1.md)
+[下载 1.2.0 APK](https://github.com/Enoogo/Audiomass-android/releases/download/v1.2.0/AudioMass-Android-1.2.0.apk) · [更新记录](https://github.com/Enoogo/Audiomass-android/releases/tag/v1.2.0) · [项目源码](Audiomass-android-1.0.0/) · [验收报告](Audiomass-android-1.0.0/docs/acceptance-1.2.md)
+
+[English guide](README.en.md)
+
+## 1.2.0 使用提示
+
+- 点右上角语言菜单即可选择简体中文、English 或跟随系统。已输入的片段名、文件名、草稿名和预设名始终保留原文。
+- 用系统文件选择器多选文件。“导入新轨”将每个文件放在独立音轨，“追加到轨尾”按选择器返回顺序依次拼接。
+- 长按片段打开剪辑面板。选择“打开片段”可跳转到编辑页并放大目标片段。返回多轨页可继续编排。
+- 在混音器里播放时可直接调整推子、声像、静音或独奏，并在面板内撤销。选择“更多”中的“实时频谱”可在播放时切换频率分布和频谱图。
+- 压缩器支持阈值、压缩比、拐点、启动与释放时间。延迟支持反馈和湿声比例，混响支持时长和高频衰减。增益包络和变速变调支持添加控制点。
 
 ## 快速开始
 
@@ -28,7 +38,7 @@ gradle :audio-core:test assembleDebug
 
 ## 范围与许可
 
-当前版本覆盖全部 24 个上游审计功能组的主要操作。部分算法、交互和工程字段仍有差异，见[验收报告](Audiomass-android-1.0.0/docs/acceptance-1.1.md)。
+当前版本覆盖全部 24 个上游审计功能组的主要操作。部分算法、交互和工程字段仍有差异，见[验收报告](Audiomass-android-1.0.0/docs/acceptance-1.2.md)。
 
 新增依赖为 [LAME](https://lame.sourceforge.io/) 与 [RNNoise](https://github.com/xiph/rnnoise)。对应版本的源码包及许可证随 Release 提供。应用默认在本地处理文件，只有主动从 HTTPS 网址导入时才下载指定内容。
 

@@ -5,7 +5,27 @@ import kotlin.math.*
 
 data class EqBand(val frequency:Float,val gain:Float,val q:Float=1f,val type:Int=0)
 data class FxSettings(val bands:List<EqBand> = emptyList(),val ceiling:Float=-1f,
-                      val endGain:Float=0f,val repeatCount:Int=1,val channel:Int=0)
+                      val endGain:Float=0f,val repeatCount:Int=1,val channel:Int=0,
+                      val knobs:Knobs=Knobs())
+data class Knobs(val attack:Float=5f,val release:Float=100f,val ratio:Float=4f,val knee:Float=6f,
+                 val feedback:Float=.34f,val wet:Float=.45f,val time:Float=1.8f,val decay:Float=2f,
+                 val points:List<Float> = emptyList()) {
+    fun encode()= (listOf(attack,release,ratio,knee,feedback,wet,time,decay)+points).joinToString(",")
+    companion object {
+        fun decode(raw:String?):Knobs {
+            val v=raw?.split(",")?.map { it.toFloat() } ?: return Knobs()
+            require(v.size in 8..40 && v.all { it.isFinite() })
+            return Knobs(v[0],v[1],v[2],v[3],v[4],v[5],v[6],v[7],v.drop(8))
+        }
+    }
+    fun interpolate(start:Float,end:Float,fraction:Double):Double {
+        val index=fraction.coerceIn(0.0,1.0)*(points.size+1)
+        val lo=index.toInt().coerceAtMost(points.size)
+        val a=if(lo==0)start else points[lo-1]
+        val b=if(lo==points.size)end else points[lo]
+        return a+(b-a)*(index-lo)
+    }
+}
 val graphicFrequencies=listOf(31,44,63,88,125,177,250,354,500,707,1000,1414,2000,2828,4000,5657,8000,11314,16000,20000)
 
 fun loudnessGain(report:Report,target:Float,ceiling:Float):Float {
@@ -33,7 +53,7 @@ fun studioEffect(dir:File,c:Clip,fx:Effect,value:Float,opts:FxSettings,cancel:()
                 Effect.STRETCH -> stretch(c.length,value,::read,dest,cancel)
                 Effect.LOOP -> {
                     val fade=frames(value/1000.0).coerceIn(1,max(1,c.length/3))
-                    require(c.length>=6) { "片段过短" }
+                    require(c.length>=6) { tr("片段过短") }
                     val y=FloatArray(BLOCK*2)
                     repeat(opts.repeatCount) {
                         var pos=fade
@@ -78,7 +98,7 @@ fun studioEffect(dir:File,c:Clip,fx:Effect,value:Float,opts:FxSettings,cancel:()
                         }
                     }
                     flush()
-                    check(dest.count>0) { "所选片段全部低于阈值" }
+                    check(dest.count>0) { tr("所选片段全部低于阈值") }
                 }
                 Effect.DECLICK, Effect.REPAIR -> {
                     val previous=FloatArray(2)
@@ -121,7 +141,7 @@ fun studioEffect(dir:File,c:Clip,fx:Effect,value:Float,opts:FxSettings,cancel:()
                                 }
                                 Effect.AUTOMATE -> {
                                     val f=(pos+i).toDouble()/max(1,c.length-1)
-                                    val a=10.0.pow((value*(1-f)+opts.endGain*f)/20).toFloat()
+                                    val a=10.0.pow(opts.knobs.interpolate(value,opts.endGain,f)/20).toFloat()
                                     x[k]*=a;x[k+1]*=a
                                 }
                                 Effect.LEFT -> x[k+1]=x[k]
@@ -142,7 +162,7 @@ fun studioEffect(dir:File,c:Clip,fx:Effect,value:Float,opts:FxSettings,cancel:()
 private fun stretch(length:Long,rate:Float,read:(Long,Int,FloatArray)->Unit,out:StoreWriter,cancel:()->Unit) {
     require(rate in .5f..2f)
     val hop=min(960L,length/2).toInt()
-    require(hop>=16) { "片段过短" }
+    require(hop>=16) { tr("片段过短") }
     val search=min(240,hop/2)
     val target=(length/rate.toDouble()).roundToLong()
     val tail=FloatArray(hop*2)

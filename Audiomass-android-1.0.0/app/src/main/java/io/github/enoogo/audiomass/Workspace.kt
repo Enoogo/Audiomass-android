@@ -1,5 +1,8 @@
 package io.github.enoogo.audiomass
 
+import audio.tr
+import audio.bilingual
+
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.compose.foundation.*
@@ -15,35 +18,38 @@ import kotlin.math.*
 
 @Composable
 fun ImportButton(s: Session, append: Boolean=false, done: ()->Unit) {
-    val picker = rememberLauncherForActivityResult(OpenDocument()) { uri ->
-        if (uri!=null) s.openAudio(uri,append,done)
+    val picker = rememberLauncherForActivityResult(OpenMultipleDocuments()) { uris ->
+        when {
+            uris.size>1 -> s.importShared(uris,append)
+            uris.size==1 -> s.openAudio(uris.first(),append,done)
+        }
     }
     Button(onClick={ picker.launch(arrayOf("audio/*","video/*","application/octet-stream")) }, enabled=s.busy.isEmpty()) {
-        Text(if(append) "追加到轨尾" else if (s.project.tracks.isEmpty()) "打开音频" else "导入新轨")
+        Text(if(append) tr("追加到轨尾") else if (s.project.tracks.isEmpty()) tr("打开音频") else tr("导入新轨"))
     }
 }
 
 @Composable
 fun Home(s: Session, go: (String)->Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(14.dp)) {
-        Text("工作台",style=MaterialTheme.typography.headlineMedium)
+        Text(tr("工作台"),style=MaterialTheme.typography.headlineMedium)
         var help by remember { mutableStateOf(false) }
-        TextButton({ help=true }) {Text("使用指南 · 手势与快捷键")}
-        if(help) ToolSheet("欢迎使用 AudioMass",{help=false}) {
-            Text("打开音频，或加载双轨示例。编辑只影响应用中的工作副本。")
-            Text("轻触定位，拖动建立选区。双击波形选中片段，按住端点调整范围。平移模式下双指缩放，移动模式下可跨轨拖放。")
-            Text("剪辑面板可以改名、分割、复制和粘贴。让同轨两个片段部分重叠后点交叉淡化，再点一次可取消。")
-            Text("在混音器调整每轨高度和声像。指定待录轨后，从当前指针处录音。更多面板提供节拍和频谱分析。")
-            Text("键盘可用空格播放，Ctrl 加 Z、Y、A、X、C、V 撤销、重做、全选、剪切、复制和粘贴。")
-            Text("请主动保存草稿。卸载或清理应用前先导出 AMSS 工程。")
+        TextButton({ help=true }) {Text(tr("使用指南 · 手势与快捷键"))}
+        if(help) ToolSheet(tr("欢迎使用 AudioMass"),{help=false}) {
+            Text(tr("打开音频，或加载双轨示例。编辑只影响应用中的工作副本。"))
+            Text(tr("轻触定位，拖动建立选区。双击波形选中片段，按住端点调整范围。平移模式下双指缩放，移动模式下可跨轨拖放。"))
+            Text(tr("剪辑面板可以改名、分割、复制和粘贴。让同轨两个片段部分重叠后点交叉淡化，再点一次可取消。"))
+            Text(tr("在混音器调整每轨高度和声像。指定待录轨后，从当前指针处录音。更多面板提供节拍和频谱分析。"))
+            Text(tr("键盘可用空格播放，Ctrl 加 Z、Y、A、X、C、V 撤销、重做、全选、剪切、复制和粘贴。"))
+            Text(tr("请主动保存草稿。卸载或清理应用前先导出 AMSS 工程。"))
         }
         Card(colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.secondaryContainer)) {
             Column(Modifier.fillMaxWidth().padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                Text(if(s.project.tracks.isEmpty()) "开始剪辑" else "当前工程",style=MaterialTheme.typography.titleLarge)
-                Text(if(s.project.tracks.isEmpty()) "选择本地音频或视频的声音轨道" else
-                    "${s.project.tracks.size} 条轨道   ·   ${time(s.project.duration)}")
+                Text(if(s.project.tracks.isEmpty()) tr("开始剪辑") else tr("当前工程"),style=MaterialTheme.typography.titleLarge)
+                Text(if(s.project.tracks.isEmpty()) tr("选择本地音频或视频的声音轨道") else
+                    bilingual("${s.project.tracks.size} 条轨道   ·   ${time(s.project.duration)}","Tracks: ${s.project.tracks.size}   ·   ${time(s.project.duration)}"))
                 ImportButton(s) { go(if(s.project.tracks.size>1) "多轨" else "编辑") }
-                if(s.track!=null) OutlinedButton({ go("编辑") }) { Text("继续编辑") }
+                if(s.track!=null) OutlinedButton({ go("编辑") }) { Text(tr("继续编辑")) }
             }
         }
         MediaTools(s,true)
@@ -55,11 +61,11 @@ fun Home(s: Session, go: (String)->Unit) {
                     putExtra(android.content.Intent.EXTRA_STREAM,uri)
                     addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
-                context.startActivity(android.content.Intent.createChooser(intent,"分享导出文件"))
-            }},Modifier.fillMaxWidth()) { Text("分享刚导出的文件") }
+                context.startActivity(android.content.Intent.createChooser(intent,tr("分享导出文件")))
+            }},Modifier.fillMaxWidth()) { Text(tr("分享刚导出的文件")) }
         }
         Drafts(s)
-        Text("音轨",style=MaterialTheme.typography.titleMedium)
+        Text(tr("音轨"),style=MaterialTheme.typography.titleMedium)
         TrackList(s)
     }
 }
@@ -71,8 +77,8 @@ fun TrackList(s: Session) {
         Card(onClick={ s.select(i) },colors=CardDefaults.cardColors(containerColor=color)) {
             Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) {
                 Text("${i+1}  "+t.name,Modifier.weight(1f),maxLines=1,overflow=TextOverflow.Ellipsis)
-                TextButton({ s.select(i); s.update(t.copy(mute=!t.mute)) }) { Text(if(t.mute)"已静音" else "静音") }
-                TextButton({ s.select(i); s.update(t.copy(solo=!t.solo)) }) { Text(if(t.solo)"已独奏" else "独奏") }
+                TextButton({ s.select(i); s.update(t.copy(mute=!t.mute)) }) { Text(if(t.mute)tr("已静音") else tr("静音")) }
+                TextButton({ s.select(i); s.update(t.copy(solo=!t.solo)) }) { Text(if(t.solo)tr("已独奏") else tr("独奏")) }
             }
         }
     }
@@ -88,9 +94,9 @@ fun Controls(s: Session) {
         }
         Slider(s.cursor.toFloat()/duration, { s.pause(); s.cursor=(duration.toDouble()*it).roundToLong() })
         Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
-            TextButton({ s.pause(); s.cursor=s.range?.start ?: 0 }) { Text("回到起点") }
-            Button(s::toggle, enabled=s.busy.isEmpty()) { Text(if(s.playing) "暂停" else "播放") }
-            FilterChip(s.loop,{ s.pause(); s.loop=!s.loop },label={ Text("循环") },modifier=Modifier.padding(start=10.dp))
+            TextButton({ s.pause(); s.cursor=s.range?.start ?: 0 }) { Text(tr("回到起点")) }
+            Button(s::toggle, enabled=s.busy.isEmpty()) { Text(if(s.playing) tr("暂停") else tr("播放")) }
+            FilterChip(s.loop,{ s.pause(); s.loop=!s.loop },label={ Text(tr("循环")) },modifier=Modifier.padding(start=10.dp))
         }
     }
 }
@@ -100,31 +106,31 @@ fun Editor(s: Session, multi: Boolean) = PhoneEditor(s,multi)
 
 @Composable
 fun Drafts(s: Session) {
-    var label by remember { mutableStateOf("我的工程") }
+    var label by remember { mutableStateOf(tr("我的工程")) }
     var fresh by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
     val drafts=remember(s.draftRevision,refresh) { s.drafts.listFiles()?.filter { it.extension=="json" }?.sortedByDescending { it.lastModified() }.orEmpty() }
     if(s.track!=null) {
-        OutlinedTextField(label,{label=it},label={Text("草稿名称")},singleLine=true)
+        OutlinedTextField(label,{label=it},label={Text(tr("草稿名称"))},singleLine=true)
         Tools {
-            FilledTonalButton({s.saveDraft(label)}) {Text("保存草稿")}
-            TextButton({fresh=true}) { Text("新建工程") }
+            FilledTonalButton({s.saveDraft(label)}) {Text(tr("保存草稿"))}
+            TextButton({fresh=true}) { Text(tr("新建工程")) }
         }
     }
-    if(drafts.isNotEmpty()) Text("本地草稿 · 卸载前请导出工程",style=MaterialTheme.typography.titleMedium)
+    if(drafts.isNotEmpty()) Text(tr("本地草稿 · 卸载前请导出工程"),style=MaterialTheme.typography.titleMedium)
     drafts.forEach { file ->
         Row(verticalAlignment=Alignment.CenterVertically) {
             TextButton({s.restoreDraft(file)},Modifier.weight(1f)) {
                 Text(file.nameWithoutExtension.substringBeforeLast("-")+" · "+java.text.DateFormat.getDateTimeInstance(3,3).format(java.util.Date(file.lastModified())))
             }
             var deleting by remember(file) { mutableStateOf(false) }
-            TextButton({deleting=true}) {Text("删除")}
-            if(deleting) AlertDialog(onDismissRequest={deleting=false},title={Text("删除这个本地草稿？")},
-                confirmButton={TextButton({file.delete(); deleting=false; refresh++}) {Text("删除")}},
-                dismissButton={TextButton({deleting=false}){Text("取消")}})
+            TextButton({deleting=true}) {Text(tr("删除"))}
+            if(deleting) AlertDialog(onDismissRequest={deleting=false},title={Text(tr("删除这个本地草稿？"))},
+                confirmButton={TextButton({file.delete(); deleting=false; refresh++}) {Text(tr("删除"))}},
+                dismissButton={TextButton({deleting=false}){Text(tr("取消"))}})
         }
     }
-    if(fresh) AlertDialog(onDismissRequest={fresh=false},title={Text("新建空工程？")},text={Text("未保存的编辑将丢失。")},
-        confirmButton={TextButton({s.reset();fresh=false}) {Text("新建")}},
-        dismissButton={TextButton({fresh=false}) {Text("取消")}})
+    if(fresh) AlertDialog(onDismissRequest={fresh=false},title={Text(tr("新建空工程？"))},text={Text(tr("未保存的编辑将丢失。"))},
+        confirmButton={TextButton({s.reset();fresh=false}) {Text(tr("新建"))}},
+        dismissButton={TextButton({fresh=false}) {Text(tr("取消"))}})
 }

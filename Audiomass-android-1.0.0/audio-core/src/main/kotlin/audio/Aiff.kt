@@ -44,7 +44,7 @@ fun readAiff(file:File,dir:File,cancel:()->Unit):Source=RandomAccessFile(file,"r
         f.seek(end+n%2)
     }
     val fp=codec.equals("fl32",true)
-    require((fp && bits==32) || (codec in listOf("NONE","twos","sowt") && bits in listOf(8,16,24,32))) {"不支持该 AIFF 编码"}
+    require((fp && bits==32) || (codec in listOf("NONE","twos","sowt") && bits in listOf(8,16,24,32))) {tr("不支持该 AIFF 编码")}
     require(channels in 1..2 && count>0 && data>0 && count*channels*(bits/8)<=dataEnd-data)
     file.inputStream().use { raw ->
         raw.channel.position(data)

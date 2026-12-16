@@ -1,5 +1,8 @@
 package io.github.enoogo.audiomass
 
+import audio.tr
+import audio.bilingual
+
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -9,6 +12,7 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -17,7 +21,7 @@ import audio.*
 import kotlin.math.*
 
 fun Session.moveTo(i:Int,at:Long) {
-    val c=clip ?: error("请先选择片段")
+    val c=clip ?: error(tr("请先选择片段"))
     require(i in project.tracks.indices)
     if(index==i) editClip { it.copy(start=at) } else {
         val from=index
@@ -36,7 +40,7 @@ fun Session.moveTo(i:Int,at:Long) {
 fun PhoneEditor(s:Session,multi:Boolean) {
     var mode by remember { mutableStateOf("选区") }
     val mic=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        if(it)s.record() else s.status="需要麦克风权限才能录音"
+        if(it)s.record() else s.status=tr("需要麦克风权限才能录音")
     }
     val t=s.track
     val cs=MaterialTheme.colorScheme
@@ -47,10 +51,10 @@ fun PhoneEditor(s:Session,multi:Boolean) {
             if(t==null) {
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
                     verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally) {
-                    Text(if(multi)"开始多轨混音" else "开始波形编辑",style=MaterialTheme.typography.headlineSmall)
+                    Text(if(multi)tr("开始多轨混音") else tr("开始波形编辑"),style=MaterialTheme.typography.headlineSmall)
                     Spacer(Modifier.height(18.dp))
                     ImportButton(s) {}
-                    TextButton({s.demo()}) { Text("加载双轨示例") }
+                    TextButton({s.demo()}) { Text(tr("加载双轨示例")) }
                 }
             } else {
                 if(short) Row(Modifier.fillMaxWidth().height(48.dp),verticalAlignment=Alignment.CenterVertically) {
@@ -63,7 +67,7 @@ fun PhoneEditor(s:Session,multi:Boolean) {
                     LaneButton("＋",false){s.transform(2f)}
                 } else Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                     listOf("选区","移动","平移").forEach { m ->
-                        FilterChip(mode==m,{mode=m},{Text(m)},Modifier.padding(end=4.dp))
+                        FilterChip(mode==m,{mode=m},{Text(tr(m))},Modifier.padding(end=4.dp))
                     }
                     Spacer(Modifier.weight(1f))
                     TextButton({s.transform(.5f)},Modifier.size(48.dp),contentPadding=PaddingValues(0.dp)) { Text("−",style=MaterialTheme.typography.titleLarge) }
@@ -83,9 +87,9 @@ fun PhoneEditor(s:Session,multi:Boolean) {
                             Row(Modifier.fillMaxWidth().height(48.dp),verticalAlignment=Alignment.CenterVertically) {
                                 Text("${i+1}  "+tr.name,Modifier.weight(1f).clickable {s.select(i);s.commandSheet="混音"}.padding(10.dp),
                                     style=MaterialTheme.typography.titleSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
-                                LaneButton("静音",tr.mute) {s.select(i);s.update(tr.copy(mute=!tr.mute))}
-                                LaneButton("独奏",tr.solo) {s.select(i);s.update(tr.copy(solo=!tr.solo))}
-                                if(multi)LaneButton("待录",tr.armed) {s.select(i);s.commit(s.project.copy(
+                                LaneButton(tr("静音"),tr.mute) {s.select(i);s.update(tr.copy(mute=!tr.mute))}
+                                LaneButton(tr("独奏"),tr.solo) {s.select(i);s.update(tr.copy(solo=!tr.solo))}
+                                if(multi)LaneButton(tr("待录"),tr.armed) {s.select(i);s.commit(s.project.copy(
                                     tracks=s.project.tracks.mapIndexed { j,r -> r.copy(armed=i==j && !tr.armed) }))}
                             }
                     Timeline(s,i,mode,!multi && !short)
@@ -95,42 +99,52 @@ fun PhoneEditor(s:Session,multi:Boolean) {
                         Tools {
                             ImportButton(s) {}
                             ImportButton(s,true) {}
-                            TextButton({s.addLane()}) {Text("空白轨")}
+                            TextButton({s.addLane()}) {Text(tr("空白轨"))}
                         }
                     }
                 }
                 if(!short) {
-                    val caption=s.range?.let { "选区  ${time(it.start)} – ${time(it.end)}" } ?: when(mode) {
-                        "移动" -> "拖动片段调整时间或移到其他轨道"
-                        "平移" -> "双指缩放 · 单指平移"
-                        else -> "拖动选区 · 轻触定位 · 双击选中片段"
+                    val caption=s.range?.let { bilingual("选区  ${time(it.start)} – ${time(it.end)}","Selection  ${time(it.start)} – ${time(it.end)}") } ?: when(mode) {
+                        "移动" -> tr("拖动片段调整时间或移到其他轨道")
+                        "平移" -> tr("双指缩放 · 单指平移")
+                        else -> tr("拖动选区 · 轻触定位 · 双击选中片段")
                     }
                     Text(caption,style=MaterialTheme.typography.bodySmall,color=cs.onSurfaceVariant,
                         modifier=Modifier.fillMaxWidth().clickable {s.commandSheet="时间"}.padding(vertical=6.dp))
-                    Row(verticalAlignment=Alignment.CenterVertically) {
-                        Text(time(s.cursor),fontFamily=FontFamily.Monospace,style=MaterialTheme.typography.labelMedium,color=cs.primary)
-                        Slider(if(s.project.duration==0L) 0f else s.cursor.toFloat()/s.project.duration,
-                            {s.pause();s.cursor=(s.project.duration.toDouble()*it).roundToLong()},Modifier.weight(1f))
-                        Text(time(s.project.duration),fontFamily=FontFamily.Monospace,style=MaterialTheme.typography.labelMedium)
-                    }
-                    if(s.playing) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-                        s.levels.forEach { v ->
-                            LinearProgressIndicator(progress={v.coerceIn(0f,1f)},modifier=Modifier.weight(1f),
-                                color=if(v>=1f)cs.error else cs.primary)
-                        }
-                    }
+                    TransportReadout(s)
                 }
             }
             HorizontalDivider()
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) {
-                LaneButton("起点",false) {s.pause();s.cursor=s.range?.start ?: 0}
+                LaneButton(tr("起点"),false) {s.pause();s.cursor=s.range?.start ?: 0}
                 LaneButton("−5s",false) {s.seek(s.cursor-5*RATE)}
-                Button(s::toggle,enabled=s.project.duration>0,contentPadding=PaddingValues(horizontal=16.dp)) {Text(if(s.playing)"暂停" else "播放")}
+                Button(s::toggle,enabled=s.project.duration>0,contentPadding=PaddingValues(horizontal=16.dp)) {Text(if(s.playing)tr("暂停") else tr("播放"))}
                 LaneButton("+5s",false) {s.seek(s.cursor+5*RATE)}
-                LaneButton("循环",s.loop) {s.pause();s.loop=!s.loop}
-                TextButton({mic.launch(Manifest.permission.RECORD_AUDIO)},Modifier.width(48.dp),contentPadding=PaddingValues(0.dp)) {Text("录音",color=cs.error)}
+                LaneButton(tr("循环"),s.loop) {s.pause();s.loop=!s.loop}
+                TextButton({mic.launch(Manifest.permission.RECORD_AUDIO)},Modifier.width(48.dp).semantics {contentDescription=tr("录音")},contentPadding=PaddingValues(0.dp)) {Text(bilingual("录音","Rec"),color=cs.error)}
             }
             MediaTools(s,false)
+        }
+    }
+}
+
+@Composable
+private fun TransportReadout(s:Session) {
+    val shown by remember(s) { derivedStateOf { if(s.playing) s.cursor/4800*4800 else s.cursor } }
+    Row(verticalAlignment=Alignment.CenterVertically) {
+        Text(time(shown),fontFamily=FontFamily.Monospace,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
+        Slider(if(s.project.duration==0L) 0f else shown.toFloat()/s.project.duration,
+            {s.pause();s.cursor=(s.project.duration.toDouble()*it).roundToLong()},Modifier.weight(1f))
+        Text(time(s.project.duration),fontFamily=FontFamily.Monospace,style=MaterialTheme.typography.labelMedium)
+    }
+    val cs=MaterialTheme.colorScheme
+    Canvas(Modifier.fillMaxWidth().height(4.dp)) {
+        if(s.playing) for(ch in 0..1) {
+            val v=s.levels[ch]
+            val w=(size.width-4.dp.toPx())*.5f
+            val offset=androidx.compose.ui.geometry.Offset((w+4.dp.toPx())*ch,0f)
+            drawRect(cs.surfaceVariant,offset,androidx.compose.ui.geometry.Size(w,size.height))
+            drawRect(if(v>=1f)cs.error else cs.primary,offset,androidx.compose.ui.geometry.Size(w*v.coerceIn(0f,1f),size.height))
         }
     }
 }
@@ -140,11 +154,11 @@ fun LaneButton(name:String,on:Boolean,click:()->Unit) {
     TextButton(click,Modifier.size(48.dp),contentPadding=PaddingValues(0.dp),colors=ButtonDefaults.textButtonColors(
         containerColor=if(on)MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent,
         contentColor=if(on)MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant)) {
-        Text(name,style=MaterialTheme.typography.labelMedium)
+        Text(tr(name),style=MaterialTheme.typography.labelMedium)
     }
 }
 private fun Session.addLane() {
-    commit(project.copy(tracks=project.tracks+Track("音轨 ${project.tracks.size+1}",emptyList())))
+    commit(project.copy(tracks=project.tracks+Track(bilingual("音轨 ${project.tracks.size+1}","Track ${project.tracks.size+1}"),emptyList())))
     select(project.tracks.lastIndex)
 }
 
@@ -154,8 +168,8 @@ fun ToolSheet(name:String,close:()->Unit,content:@Composable ColumnScope.()->Uni
     ModalBottomSheet(onDismissRequest=close,sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
         Column(Modifier.fillMaxWidth().padding(horizontal=18.dp).imePadding()) {
             Row(verticalAlignment=Alignment.CenterVertically) {
-                Text(name,Modifier.weight(1f),style=MaterialTheme.typography.headlineSmall)
-                TextButton(close) {Text("完成")}
+                Text(tr(name),Modifier.weight(1f),style=MaterialTheme.typography.headlineSmall)
+                TextButton(close) {Text(tr("完成"))}
             }
             Column(Modifier.fillMaxWidth().weight(1f,fill=false).verticalScroll(rememberScrollState()).padding(bottom=20.dp),
                 verticalArrangement=Arrangement.spacedBy(8.dp),content=content)
@@ -164,9 +178,9 @@ fun ToolSheet(name:String,close:()->Unit,content:@Composable ColumnScope.()->Uni
 }
 
 @Composable
-fun Choices(names:List<String>,cols:Int=3,action:(String)->Unit) {
+fun Choices(names:List<String>,cols:Int=if(Copy.english)2 else 3,action:(String)->Unit) {
     for(row in names.chunked(cols)) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-        for(name in row) FilledTonalButton({action(name)},Modifier.weight(1f).heightIn(min=48.dp),contentPadding=PaddingValues(4.dp)) {Text(name)}
+        for(name in row) FilledTonalButton({action(name)},Modifier.weight(1f).heightIn(min=48.dp),contentPadding=PaddingValues(4.dp)) {Text(tr(name))}
         repeat(cols-row.size) {Spacer(Modifier.weight(1f))}
     }
 }
@@ -181,17 +195,27 @@ fun StudioPanels(s:Session) {
         "分析" -> AnalysisSheet(s,close)
         "节拍" -> TempoSheet(s,close)
         "混音" -> ToolSheet("混音器",close) { MixerPanel(s) }
-        "标记" -> ToolSheet("时间标记",close) { Markers(s) }
+        "标记" -> ToolSheet(tr("时间标记"),close) { Markers(s) }
         "剪辑" -> ToolSheet("剪辑",close) {
-            Text(s.clip?.let { "片段  ${time(it.start)} – ${time(it.end)}" } ?: "请轻触波形选择片段")
+            Text(s.clip?.let { bilingual("片段  ${time(it.start)} – ${time(it.end)}","Clip  ${time(it.start)} – ${time(it.end)}") } ?: tr("请轻触波形选择片段"))
             s.clip?.let { c ->
                 var name by remember(c.id) {mutableStateOf(c.name.ifBlank {s.track?.name.orEmpty()})}
-                OutlinedTextField(name,{name=it.take(65)},label={Text("片段名称")},singleLine=true,
-                    trailingIcon={TextButton({ s.guard { s.editClip { it.copy(name=name) } } }) {Text("改名")}})
+                OutlinedTextField(name,{name=it.take(65)},label={Text(tr("片段名称"))},singleLine=true,
+                    trailingIcon={TextButton({ s.guard { s.editClip { it.copy(name=name) } } }) {Text(tr("改名"))}})
             }
-            Choices(listOf("分割","剪切","复制","粘贴","删除","保留选区","插入静音","复制片段","移到指针","交叉淡化","标记","过零点","时间","全选片段","取消选区")) { cmd ->
+            Choices(listOf("分割","剪切","复制","粘贴","删除","保留选区","插入静音","复制片段","移到指针","交叉淡化","标记","过零点","时间","全选片段","取消选区","选择可见区域","打开片段","淡入","淡出")) { cmd ->
                 close()
                 when(cmd) {
+                    "选择可见区域" -> if(s.project.duration>0) {
+                        s.pause();s.range=Span(s.viewStart,s.viewStart+s.visible);s.cursor=s.viewStart
+                    }
+                    "打开片段" -> s.clip?.let {
+                        s.pause();s.cursor=it.start;s.range=Span(it.start,it.end)
+                        s.zoom=(s.project.duration.toDouble()/it.length).toFloat().coerceIn(1f,8192f)
+                        s.viewStart=it.start.coerceAtMost(s.project.duration-s.visible)
+                        s.singleClip=true;s.openEditor=true
+                    } ?: run {s.status=tr("请先选择片段")}
+                    "淡入","淡出" -> s.applyFx(if(cmd=="淡入")Effect.IN else Effect.OUT,0f,false)
                     "标记","时间" -> s.commandSheet=cmd
                     "过零点" -> s.snapZero()
                     "全选片段" -> s.clip?.let {s.pause();s.range=Span(it.start,it.end);s.cursor=it.start}
@@ -201,7 +225,7 @@ fun StudioPanels(s:Session) {
                 }
             }
             if(s.clip!=null && s.project.tracks.size>1) {
-                Text("移至其他轨道")
+                Text(tr("移至其他轨道"))
                 for((i,t) in s.project.tracks.withIndex()) if(i!=s.index) {
                     OutlinedButton({s.guard {s.moveTo(i,s.clip!!.start)};close()},Modifier.fillMaxWidth()) {Text(t.name)}
                 }
@@ -209,21 +233,22 @@ fun StudioPanels(s:Session) {
         }
         "静音时长" -> ToolSheet("插入静音",close) {
             var secs by remember {mutableStateOf("1")}
-            OutlinedTextField(secs,{secs=it},label={Text("秒")},singleLine=true)
+            OutlinedTextField(secs,{secs=it},label={Text(tr("秒"))},singleLine=true)
             Button({s.guard {
                 val length=frames(secs.toDouble())
-                require(length in 1..RATE*3600L) {"请输入 0 到 3600 秒之间的时长"}
-                val track=s.track ?: error("请选择轨道")
+                require(length in 1..RATE*3600L) {tr("请输入 0 到 3600 秒之间的时长")}
+                val track=s.track ?: error(tr("请选择轨道"))
                 val silence=Clip(s.id(),Source("silence",length),s.cursor)
                 s.update(track.insert(s.cursor,length,silence,s::id))
                 close()
-            }}) { Text("插入") }
+            }}) { Text(tr("插入")) }
         }
-        "更多" -> ToolSheet("工具与视图",close) {
-            Choices(listOf("电平频谱","节拍","标记","全览","居中","精确选区","空白轨","网址","标签")) { item ->
+        "实时频谱" -> LiveAnalysis(s,close)
+        "更多" -> ToolSheet(tr("工具与视图"),close) {
+            Choices(listOf("电平频谱","实时频谱","节拍","标记","全览","居中","精确选区","空白轨","网址","标签")) { item ->
                 close()
                 when(item) {
-                    "电平频谱" -> if(s.project.duration>0)s.measure() else s.status="请先打开音频"
+                    "电平频谱" -> if(s.project.duration>0)s.measure() else s.status=tr("请先打开音频")
                     "全览" -> s.transform(0f)
                     "居中" -> s.viewStart=(s.cursor-s.visible/2).coerceIn(0,max(0L,s.project.duration-s.visible))
                     "精确选区" -> s.commandSheet="时间"
@@ -231,11 +256,11 @@ fun StudioPanels(s:Session) {
                     else -> s.commandSheet=item
                 }
             }
-            ToggleRow("跟随播放指针",s.follow){s.follow=it}
-            ToggleRow("显示时间标尺",s.rulers){s.rulers=it}
-            ToggleRow("波形分隔线",s.separators){s.separators=it}
-            ToggleRow("按节拍吸附",s.snap){s.snap=it}
-            Text("轨道高度  ${s.laneHeight} dp")
+            ToggleRow(tr("跟随播放指针"),s.follow){s.follow=it}
+            ToggleRow(tr("显示时间标尺"),s.rulers){s.rulers=it}
+            ToggleRow(tr("波形分隔线"),s.separators){s.separators=it}
+            ToggleRow(tr("按节拍吸附"),s.snap){s.snap=it}
+            Text(bilingual("轨道高度  ${s.laneHeight} dp","Track height  ${s.laneHeight} dp"))
             Slider(s.laneHeight.toFloat(),{s.laneHeight=it.toInt()},valueRange=64f..220f)
         }
         "网址","标签" -> HomeExtras(s)
@@ -244,54 +269,65 @@ fun StudioPanels(s:Session) {
 @Composable
 fun ToggleRow(name:String,checked:Boolean,change:(Boolean)->Unit) {
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-        Text(name,Modifier.weight(1f));Switch(checked,change)
+        Text(tr(name),Modifier.weight(1f));Switch(checked,change)
     }
 }
 @Composable
 private fun MixerPanel(s:Session) {
     var confirm by remember { mutableStateOf(false) }
-    Adjust("主音量",s.project.master,0f..2f) {s.commit(s.project.copy(master=it))}
-    if(s.project.tracks.isEmpty()) Text("请先添加音轨")
+    DisposableEffect(s){ onDispose {s.monitor(s.project)} }
+    Row(verticalAlignment=Alignment.CenterVertically) {
+        Button(s::toggle,enabled=s.project.duration>0){Text(if(s.playing)tr("暂停") else tr("播放"))}
+        TextButton(s::undo,enabled=s.undoCount>0){Text(tr("撤销"))}
+        TextButton(s::redo,enabled=s.redoCount>0){Text(tr("重做"))}
+    }
+    Adjust(tr("主音量"),s.project.master,0f..2f,{s.monitor(s.project.copy(master=it))}) {s.commit(s.project.copy(master=it))}
+    if(s.project.tracks.isEmpty()) Text(tr("请先添加音轨"))
     for((i,t) in s.project.tracks.withIndex()) {
         Card {
             Column(Modifier.padding(12.dp)) {
                 var name by remember(i,t.name) {mutableStateOf(t.name)}
-                OutlinedTextField(name,{name=it.take(60)},singleLine=true,label={Text("音轨 ${i+1}")},
-                    trailingIcon={TextButton({s.select(i);s.update(t.copy(name=name))}) {Text("改名")}})
-                Adjust("音量",t.volume,0f..2f) {s.select(i);s.update(t.copy(volume=it))}
-                Adjust("声像",t.pan,-1f..1f) {s.select(i);s.update(t.copy(pan=it))}
-                Adjust("轨高倍数",t.height,.5f..2f) {s.select(i);s.update(t.copy(height=it))}
+                OutlinedTextField(name,{name=it.take(60)},singleLine=true,label={Text(bilingual("音轨 ${i+1}","Track ${i+1}"))},
+                    trailingIcon={TextButton({s.select(i);s.update(t.copy(name=name))}) {Text(tr("改名"))}})
+                val cs=MaterialTheme.colorScheme
+                Canvas(Modifier.fillMaxWidth().height(8.dp).background(cs.surfaceVariant)) {
+                    val peak=if(s.playing)s.lanePeaks.getOrElse(i){0f} else 0f
+                    drawRect(if(peak>1f)cs.error else cs.primary,size=androidx.compose.ui.geometry.Size(size.width*peak.coerceIn(0f,1f),size.height))
+                }
+                Adjust(tr("音量"),t.volume,0f..2f,{s.monitor(s.project.replace(i,t.copy(volume=it)))}) {s.select(i);s.update(t.copy(volume=it))}
+                Adjust(tr("声像"),t.pan,-1f..1f,{s.monitor(s.project.replace(i,t.copy(pan=it)))}) {s.select(i);s.update(t.copy(pan=it))}
+                Adjust(tr("轨高倍数"),t.height,.5f..2f) {s.select(i);s.update(t.copy(height=it))}
                 Tools {
-                    LaneButton("静音",t.mute){s.select(i);s.update(t.copy(mute=!t.mute))}
-                    LaneButton("独奏",t.solo){s.select(i);s.update(t.copy(solo=!t.solo))}
+                    LaneButton(tr("静音"),t.mute){s.select(i);s.update(t.copy(mute=!t.mute))}
+                    LaneButton(tr("独奏"),t.solo){s.select(i);s.update(t.copy(solo=!t.solo))}
                     for(cmd in listOf("上移","下移")) LaneButton(cmd,false){s.select(i);s.command(cmd)}
                     LaneButton("删除",false){s.select(i);confirm=true}
                 }
             }
         }
     }
-    if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text("删除轨道？")},text={Text(s.track?.name ?: "")},
-        confirmButton={TextButton({confirm=false;s.command("删除轨道")}){Text("删除")}},
-        dismissButton={TextButton({confirm=false}){Text("取消")}})
+    if(confirm)AlertDialog(onDismissRequest={confirm=false},title={Text(tr("删除轨道？"))},text={Text(s.track?.name ?: "")},
+        confirmButton={TextButton({confirm=false;s.command("删除轨道")}){Text(tr("删除"))}},
+        dismissButton={TextButton({confirm=false}){Text(tr("取消"))}})
 }
 @Composable
 private fun Markers(s:Session) {
     val marks=s.project.markers.sortedBy {it.frame}
-    FilledTonalButton({s.command("加标记")}) {Text("在 ${time(s.cursor)} 添加")}
+    FilledTonalButton({s.command("加标记")}) {Text(bilingual("在 ${time(s.cursor)} 添加","Add at ${time(s.cursor)}"))}
     for((i,m) in marks.withIndex()) key(m) {
         var name by remember(m){mutableStateOf(m.name)}
         fun change(to:Marker) {s.commit(s.project.copy(markers=s.project.markers.map {if(it==m)to else it}))}
         OutlinedTextField(name,{name=it.take(48)},label={Text(time(m.frame))},singleLine=true,
-            trailingIcon={TextButton({change(m.copy(name=name))}){Text("改名")}})
+            trailingIcon={TextButton({change(m.copy(name=name))}){Text(tr("改名"))}})
         Tools {
-            TextButton({s.pause();s.cursor=m.frame.coerceIn(0,s.project.duration);s.commandSheet=""}) {Text("跳转")}
+            TextButton({s.pause();s.cursor=m.frame.coerceIn(0,s.project.duration);s.commandSheet=""}) {Text(tr("跳转"))}
             TextButton({
                 val b=marks.drop(i+1).firstOrNull {it.frame>m.frame}?.frame ?: s.project.duration
                 if(b>m.frame && b<=s.project.duration) {
                     s.pause();change(m.copy(loop=true));s.range=Span(m.frame,b);s.cursor=m.frame;s.loop=true;s.commandSheet=""
                 }
-            }) {Text("循环到下一标记")}
-            TextButton({s.commit(s.project.copy(markers=s.project.markers-m))}){Text("删除")}
+            }) {Text(tr("循环到下一标记"))}
+            TextButton({s.commit(s.project.copy(markers=s.project.markers-m))}){Text(tr("删除"))}
         }
         Row {
             for(hex in listOf("#EE9B48","#4199ED","#23B189","#D64268","#9163DA")) {

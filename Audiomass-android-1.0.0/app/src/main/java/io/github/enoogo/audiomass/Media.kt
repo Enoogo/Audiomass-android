@@ -1,5 +1,8 @@
 package io.github.enoogo.audiomass
 
+import audio.tr
+import audio.bilingual
+
 import android.annotation.SuppressLint
 import android.media.*
 import android.net.Uri
@@ -50,7 +53,7 @@ private fun encode(file: File,spec: Spec,mixer: Mixer,span: Span,progress: (Long
         var idle=0
         while (true) {
             progress(pos)
-            check(idle++<1600) { "编码器超时" }
+            check(idle++<1600) { tr("编码器超时") }
             if(!eof) {
                 val idx=encoder.dequeueInputBuffer(5000)
                 if(idx>=0) {
@@ -91,7 +94,7 @@ private fun encode(file: File,spec: Spec,mixer: Mixer,span: Span,progress: (Long
                         } else if(!conf || (type==Format.FLAC && !header)) {
                             val bytes=ByteArray(info.size);buf.get(bytes)
                             if(type==Format.FLAC && !header) {
-                                require(bytes.size>=4 && String(bytes,0,4)=="fLaC") { "设备未提供 FLAC 流头" }
+                                require(bytes.size>=4 && String(bytes,0,4)=="fLaC") { tr("设备未提供 FLAC 流头") }
                                 header=true
                             }
                             output!!.write(bytes)
@@ -102,7 +105,7 @@ private fun encode(file: File,spec: Spec,mixer: Mixer,span: Span,progress: (Long
                 if(info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM!=0) break
             }
         }
-        require(packets>0) { "编码器未生成音频" }
+        require(packets>0) { tr("编码器未生成音频") }
         muxer?.stop()
     } finally {
         encoder.release()
@@ -111,7 +114,7 @@ private fun encode(file: File,spec: Spec,mixer: Mixer,span: Span,progress: (Long
     }
 }
 
-fun Session.export(uri: Uri,spec: Spec) = task("准备导出") {
+fun Session.export(uri: Uri,spec: Spec) = task(tr("准备导出")) {
     val p=project.copy(view=ViewState(index,selected,cursor,range?.start ?: cursor,
         (timelineDp/seconds(visible)).toFloat(),laneHeight.toFloat()))
     val span=if(spec.selection)range!! else Span(0,p.duration)
@@ -123,7 +126,7 @@ fun Session.export(uri: Uri,spec: Spec) = task("准备导出") {
             val percent=(100.0*n/span.length).toInt()
             if(last!=percent) {
                 last=percent
-                launch(Dispatchers.Main) { busy="正在导出  $percent%" }
+                launch(Dispatchers.Main) { busy=bilingual("正在导出  $percent%","Exporting  $percent%") }
             }
         }
         val temp=File.createTempFile("render-",".tmp",app.cacheDir)
@@ -142,12 +145,12 @@ fun Session.export(uri: Uri,spec: Spec) = task("准备导出") {
                         target.write(bytes,0,n)
                     }
                 }
-            } ?: error("无法写入所选位置")
+            } ?: error(tr("无法写入所选位置"))
         } finally { temp.delete() }
     }
     sharedFile=uri
     shareMime=if(spec.format==Format.M4A)"audio/mp4" else spec.format.mime
-    status="已导出 ${spec.format.extension.uppercase()}，可在项目页分享"
+    status=bilingual("已导出 ${spec.format.extension.uppercase()}，可在项目页分享","Exported ${spec.format.extension.uppercase()}. Share it from Projects.")
 }
 
 @SuppressLint("MissingPermission")
@@ -157,8 +160,9 @@ fun Session.record() {
     val start=cursor
     recording=true
     inputPeak=0f
+    recordingWave=FloatArray(120)
     recorded=0
-    task("麦克风录音") {
+    task(tr("麦克风录音")) {
         try {
             val result=withContext(Dispatchers.IO) {
                 var mic: AudioRecord?=null
@@ -173,23 +177,28 @@ fun Session.record() {
                         if(r.state==AudioRecord.STATE_INITIALIZED) { mic=r;break }
                         r.release()
                     }
-                    val input=mic ?: error("麦克风不可用")
+                    val input=mic ?: error(tr("麦克风不可用"))
                     StoreWriter(dir).use { out ->
                         val conversion=Resampler(input.sampleRate,out::append)
                         val block=ShortArray(1024)
                         input.startRecording()
-                        check(input.recordingState==AudioRecord.RECORDSTATE_RECORDING) { "无法开始录音" }
+                        check(input.recordingState==AudioRecord.RECORDSTATE_RECORDING) { tr("无法开始录音") }
+                        val wave=FloatArray(120)
                         var tick=0
+                        var peak=0f
                         while(recording) {
                             ensureActive()
                             val n=input.read(block,0,block.size)
-                            check(n>0) { "录音已中断" }
-                            for(i in 0 until n) { val v=block[i]/32768f; conversion.push(v,v) }
-                            if(++tick%5==0) {
+                            check(n>0) { tr("录音已中断") }
+                            for(i in 0 until n) { val v=block[i]/32768f; conversion.push(v,v);peak=max(peak,abs(v)) }
+                            if(++tick%3==0) {
                                 val count=out.count
-                                var peak=0f
-                                for(i in 0 until n)peak=max(peak,abs(block[i]/32768f))
-                                withContext(Dispatchers.Main) { recorded=count;inputPeak=peak }
+                                wave.copyInto(wave,0,1,wave.size)
+                                wave[wave.lastIndex]=peak
+                                val snapshot=wave.copyOf()
+                                val level=peak
+                                peak=0f
+                                launch(Dispatchers.Main) { recorded=count;inputPeak=level;recordingWave=snapshot }
                             }
                         }
                         ensureActive()
@@ -199,7 +208,7 @@ fun Session.record() {
             }
             val item=Clip(id(),result,start)
             if(armed<0) {
-                commit(project.copy(tracks=project.tracks+Track("录音 ${project.tracks.size+1}",listOf(item))))
+                commit(project.copy(tracks=project.tracks+Track(bilingual("录音 ${project.tracks.size+1}","Recording ${project.tracks.size+1}"),listOf(item))))
                 select(project.tracks.lastIndex)
             } else {
                 val t=project.tracks[armed]
@@ -207,12 +216,12 @@ fun Session.record() {
                 select(armed,item.id)
             }
             range=null
-            status="已录制 ${time(result.length)}"
+            status=bilingual("已录制 ${time(result.length)}","Recorded ${time(result.length)}")
         } finally { recording=false }
     }
 }
 
-fun Session.demo() = task("生成示例") {
+fun Session.demo() = task(tr("生成示例")) {
     val parts=withContext(Dispatchers.IO) {
         List(2) { part ->
             StoreWriter(dir).use { store ->
@@ -230,8 +239,8 @@ fun Session.demo() = task("生成示例") {
             }
         }
     }
-    val added=parts.mapIndexed { i,source -> Track(if(i==0)"示例 · 旋律" else "示例 · 低音",listOf(Clip(id(),source))) }
+    val added=parts.mapIndexed { i,source -> Track(if(i==0)tr("示例 · 旋律") else tr("示例 · 低音"),listOf(Clip(id(),source))) }
     commit(project.copy(tracks=project.tracks+added));select(project.tracks.size-2)
     cursor=0;range=null
-    status="已加入两条示例音轨"
+    status=tr("已加入两条示例音轨")
 }

@@ -10,7 +10,7 @@ fun Clip.overlap(span: Span): Span? {
 
 fun Track.split(id: Long, at: Long, next: Long): Track {
     val c=clips.first { it.id==id }
-    require(at>c.start && at<c.end) { "请将指针移到片段内部" }
+    require(at>c.start && at<c.end) { tr("请将指针移到片段内部") }
     return copy(clips=clips.flatMap {
         if(it.id!=id) listOf(it) else listOf(c.slice(c.start,at),c.slice(at,c.end,next))
     })
@@ -51,11 +51,11 @@ fun Track.crossfade(id: Long): Track {
     val c=clips.first { it.id==id }
     val other=clips.firstOrNull { it.id!=id && it.start<c.end && it.end>c.start &&
         ((it.start<c.start && it.end<c.end) || (it.start>c.start && it.end>c.end)) }
-        ?: error("同轨两个片段需部分重叠")
+        ?: error(tr("同轨两个片段需部分重叠"))
     val first=if(c.start<other.start)c else other
     val last=if(first==c)other else c
     val overlap=first.end-last.start
-    require(overlap>=2) { "重叠过短" }
+    require(overlap>=2) { tr("重叠过短") }
     return copy(clips=clips.map { when(it.id) {
         first.id -> if(first.crossTo==last.id) it.copy(fadeOut=0,crossTo=0) else it.copy(fadeOut=overlap-1,crossTo=last.id)
         last.id -> it.copy(fadeIn=if(first.crossTo==last.id) 0 else overlap-1)

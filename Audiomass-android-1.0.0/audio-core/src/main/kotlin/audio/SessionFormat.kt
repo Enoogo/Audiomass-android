@@ -88,7 +88,7 @@ fun loadAmss(file: File,dir: File,firstId: Long,checkCancel: ()->Unit): Pair<Pro
     try {
         return RandomAccessFile(file,"r").use { input ->
             with(input) {
-                require(readInt()==MAGIC) { "不支持的工程版本" }
+                require(readInt()==MAGIC) { tr("不支持的工程版本") }
                 readUnsignedByte()
                 val nt=le16();val nc=le16();val na=le16();val nx=le16()
                 require(nt in 1..4096 && na in 1..65534 && nc in 1..65534)
@@ -122,7 +122,7 @@ fun loadAmss(file: File,dir: File,firstId: Long,checkCancel: ()->Unit): Pair<Pro
                     a to b
                 }
                 var position=(filePointer+3)/4*4
-                require(meta.sumOf { it.length*it.ch*4 }<=length()-position) { "工程数据被截断" }
+                require(meta.sumOf { it.length*it.ch*4 }<=length()-position) { tr("工程数据被截断") }
                 for(m in meta) {
                     val writer=StoreWriter(dir)
                     writer.use {

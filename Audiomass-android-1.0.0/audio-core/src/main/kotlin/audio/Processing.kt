@@ -4,7 +4,7 @@ import java.io.*
 import kotlin.math.*
 import kotlin.random.Random
 
-enum class Effect(val title: String,val unit: String="",val min: Float=0f,val max: Float=0f,val initial: Float=0f) {
+enum class Effect(private val caption: String,private val suffix: String="",val min: Float=0f,val max: Float=0f,val initial: Float=0f) {
     VOICE("语音降噪"), LUFS("响度归一化","LUFS",-36f,-5f,-14f), GRAPHIC("图示均衡"), PARAMETRIC("参数均衡"),
     STRETCH("保调变速","倍",.5f,2f,1.25f), LOOP("无缝循环","ms",5f,500f,50f),
     DECLICK("去咔嗒","阈值",.03f,.9f,.3f), REPAIR("接缝修复","阈值",.015f,.8f,.18f),
@@ -17,17 +17,32 @@ enum class Effect(val title: String,val unit: String="",val min: Float=0f,val ma
     DRIVE("失真","倍",1f,20f,5f), LOW("低频均衡","dB",-18f,18f,5f),
     HIGH("高频均衡","dB",-18f,18f,4f), NOTCH("工频陷波","Hz",49f,61f,50f),
     GATE("噪声门","dB",-70f,-15f,-42f), SPEED("变速变调","倍",0.5f,2f,1.25f),
-    MONO("合成单声道"), SWAP("交换左右声道"), TRIM("移除首尾静音","dB",-80f,-20f,-52f)
+    MONO("合成单声道"), SWAP("交换左右声道"), TRIM("移除首尾静音","dB",-80f,-20f,-52f);
+    val title get()=tr(caption)
+    val unit get()=tr(suffix)
 }
 
-class Processor(private val effect: Effect, value: Float, val length: Long, private val normalization: Float=1f) {
+class Processor(private val effect: Effect, value: Float, val length: Long, private val normalization: Float=1f,
+                private val knobs:Knobs=Knobs()) {
     private val scale=10.0.pow(value/20.0).toFloat()
     private val strength=value
     private val line=FloatArray(2*when(effect) {
         Effect.DELAY -> max(1,(value*RATE/1000).toInt())
-        Effect.REVERB -> 2017
         else -> 1
     })
+    private val attack=(1-exp(-1000.0/(RATE*knobs.attack.coerceAtLeast(.1f)))).toFloat()
+    private val release=(1-exp(-1000.0/(RATE*knobs.release.coerceAtLeast(1f)))).toFloat()
+    private val room=if(effect==Effect.REVERB)Room(knobs) else null
+    private fun gainReduction():Float {
+        val over=dbfs(envelope.toDouble())-strength
+        val k=knobs.knee
+        val amount=when {
+            over<=-k/2 -> return 1f
+            over>=k/2 -> over
+            else -> (over+k/2).pow(2)/(2*k)
+        }
+        return 10.0.pow(-amount*(1-1/knobs.ratio)/20).toFloat()
+    }
     private val low=FloatArray(2)
     private val x1=FloatArray(2)
     private val x2=FloatArray(2)
@@ -41,7 +56,9 @@ class Processor(private val effect: Effect, value: Float, val length: Long, priv
             val left=x[i*2]
             val right=x[i*2+1]
             val peak=max(abs(left),abs(right))
-            envelope+=(peak-envelope)*(if(peak>envelope) .025f else .0004f)
+            if(effect==Effect.COMPRESS)envelope+=(peak-envelope)*(if(peak>envelope)attack else release)
+            if(effect==Effect.GATE)envelope+=(peak-envelope)*(if(peak>envelope).025f else .0004f)
+            val compression=if(effect==Effect.COMPRESS)gainReduction() else 1f
             val f=position.toDouble()/max(1L,length-1)
             for(ch in 0..1) {
                 val v=x[i*2+ch]
@@ -51,15 +68,14 @@ class Processor(private val effect: Effect, value: Float, val length: Long, priv
                     Effect.IN -> v*f.toFloat()
                     Effect.OUT -> v*(1-f).toFloat()
                     Effect.NORMAL, Effect.RMS -> v*normalization
-                    Effect.COMPRESS -> if(envelope<=scale)v else v*(scale/envelope).pow(.75f)
+                    Effect.COMPRESS -> v*compression
                     Effect.LIMIT -> v.coerceIn(-scale,scale)
                     Effect.INVERT -> -v
-                    Effect.DELAY,Effect.REVERB -> {
+                    Effect.REVERB -> v*(1f-strength*.01f)+room!!.tick(ch,v)*strength*.01f
+                    Effect.DELAY -> {
                         val delayed=line[j]
-                        val room=effect==Effect.REVERB
-                        val wet=if(room)strength*.01f else .45f
-                        line[j]=v+delayed*(if(room).73f else .34f)
-                        v*(1f-wet*.5f)+delayed*wet
+                        line[j]=v+delayed*knobs.feedback
+                        v*(1f-knobs.wet)+delayed*knobs.wet
                     }
                     Effect.DRIVE -> tanh(v*strength)
                     Effect.LOW,Effect.HIGH -> {
@@ -83,6 +99,26 @@ class Processor(private val effect: Effect, value: Float, val length: Long, priv
     }
 }
 
+private class Room(k:Knobs) {
+    private val lines=Array(8) {i->FloatArray(intArrayOf(1423,1687,1867,2131)[i%4]+(i/4)*43)}
+    private val heads=IntArray(8)
+    private val damping=FloatArray(8)
+    private val feedback=FloatArray(8) { i->.001.pow(lines[i].size/(RATE*k.time.coerceAtLeast(.1f)).toDouble()).toFloat()}
+    private val alpha=(1/(1+k.decay*.28f))
+    fun tick(ch:Int,x:Float):Float {
+        var output=0f
+        for(i in ch*4 until ch*4+4) {
+            val l=lines[i];val h=heads[i]
+            val v=l[h]
+            damping[i]+=alpha*(v-damping[i])
+            l[h]=x+damping[i]*feedback[i]
+            heads[i]=if(h+1==l.size)0 else h+1
+            output+=v
+        }
+        return output*.25f
+    }
+}
+
 class Meter {
     var peak=0f
     var energy=0.0
@@ -97,7 +133,7 @@ class Meter {
     }
 }
 
-fun processClip(dir: File,c: Clip,effect: Effect,value: Float,checkCancel: ()->Unit): Source {
+fun processClip(dir: File,c: Clip,effect: Effect,value: Float,knobs:Knobs=Knobs(),checkCancel: ()->Unit): Source {
     val x=FloatArray(BLOCK*2)
     DiskReader(dir).use { src ->
         var start=0L
@@ -122,7 +158,7 @@ fun processClip(dir: File,c: Clip,effect: Effect,value: Float,checkCancel: ()->U
                 pos+=n
             }
             if(effect==Effect.TRIM) {
-                require(first<last) { "选区均为静音" }
+                require(first<last) { tr("选区均为静音") }
                 start=first; end=last
             } else {
                 val base=if(effect==Effect.RMS)meter.rms else meter.peak
@@ -130,7 +166,9 @@ fun processClip(dir: File,c: Clip,effect: Effect,value: Float,checkCancel: ()->U
             }
         }
         StoreWriter(dir).use { dest ->
-            val dsp=Processor(effect,value,end-start,gain)
+            val dsp=Processor(effect,value,end-start,gain,knobs)
+            var nextPos=0.0
+            var lastLeft=0f;var lastRight=0f
             val resample=if(effect==Effect.SPEED) Resampler((RATE*value).roundToInt(),dest::append) else null
             var pos=start
             while(pos<end) {
@@ -141,7 +179,16 @@ fun processClip(dir: File,c: Clip,effect: Effect,value: Float,checkCancel: ()->U
                 dsp.process(x,n)
                 for(i in 0 until n) {
                     val j=if(rev) n-i-1 else i
-                    if(resample!=null) resample.push(x[j*2],x[j*2+1]) else dest.append(x[j*2],x[j*2+1])
+                    val l=x[j*2];val r=x[j*2+1]
+                    if(resample!=null && knobs.points.isNotEmpty()) {
+                        val frame=pos+i
+                        while(nextPos<=frame) {
+                            val f=(frame-nextPos).toFloat()
+                            dest.append(l+(lastLeft-l)*f,r+(lastRight-r)*f)
+                            nextPos+=knobs.interpolate(value,value,nextPos/max(1L,c.length-1)).coerceIn(.5,2.0)
+                        }
+                        lastLeft=l;lastRight=r
+                    } else if(resample!=null)resample.push(l,r) else dest.append(l,r)
                 }
                 pos+=n
             }
@@ -167,7 +214,7 @@ fun encodePcm(x: FloatArray,n: Int,channels: Int,bits: Int,dither: Boolean,bytes
                 bytes.put(q.toByte()).put((q shr 8).toByte()).put((q shr 16).toByte())
             }
             32 -> bytes.putFloat(v)
-            else -> error("位深不支持")
+            else -> error(tr("位深不支持"))
         }
     }
     bytes.flip()
@@ -177,7 +224,7 @@ fun wav(out: OutputStream,mixer: Mixer,span: Span,channels: Int,bits: Int,dither
     require(bits in listOf(16,24,32) && channels in 1..2)
     val align=channels*bits/8
     val header=if(bits==32)56 else 44
-    require(span.length<=(0xffffffffL-header+8)/align) { "WAV 超过 4 GiB，请缩短选区" }
+    require(span.length<=(0xffffffffL-header+8)/align) { tr("WAV 超过 4 GiB，请缩短选区") }
     val length=(span.length*align).toInt()
     val buf=java.nio.ByteBuffer.allocate(BLOCK*8).order(java.nio.ByteOrder.LITTLE_ENDIAN)
     fun tag(s: String) { buf.put(s.toByteArray()) }

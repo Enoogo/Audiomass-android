@@ -1,0 +1,45 @@
+# AudioMass for Android
+
+[Download the 1.2.0 APK](https://github.com/Enoogo/Audiomass-android/releases/download/v1.2.0/AudioMass-Android-1.2.0.apk) · [Release notes](https://github.com/Enoogo/Audiomass-android/releases/tag/v1.2.0) · [简体中文](README.md)
+
+Record, edit, and mix audio on Android 8.0 or later. AudioMass runs locally on your phone. You can import a file from the web by pasting a direct HTTPS link.
+
+**Choose your language** from the menu in the upper-right corner. System default uses Simplified Chinese on devices set to Chinese and English elsewhere. Switching languages preserves your project, selection, and playhead position.
+
+## Make your first edit
+
+1. In **Projects**, tap **Open audio** or **Try demo**. You can also share audio from your file manager. To build a mix, select several files and choose **Add audio**. To join them end to end, use **Append to track**.
+2. Tap the waveform to move the playhead. Drag to select a range, then drag either handle to adjust it. Double-tap a clip to select the whole clip. In **Pan** mode, pinch to zoom. In **Move** mode, drag a clip along the timeline or onto a different track.
+3. Long-press a clip to open **Edit**. Use **Split at playhead** to divide it, or **Trim to selection** to keep just the selected portion. To blend two clips, overlap them on the same track and tap **Crossfade**.
+4. Tap **Effects** to preview up to eight seconds of the selection. Choose **Apply** when you like the result. You can undo an edit with the curved arrow at the top of the screen.
+
+## Record and mix
+
+Tap **Arm** on the track you want to record to, position the playhead, and tap **Rec**. If no track is armed, AudioMass creates a new one. Keep the app in the foreground while recording.
+
+Open **Mix** to adjust track levels and stereo pan during playback. Use **Solo** to hear a track in isolation or **Mute** to leave it out of the mix. Muting takes priority over soloing.
+
+Under **More**, choose **Analyze** for loudness, peaks, and an estimated tempo. Choose **Live spectrum** to see the frequency content change during playback. Use **Tempo** to tap out a beat or turn on the metronome.
+
+## Save your work
+
+- **Save draft** keeps an editable copy on this device. Save before leaving the app. Uninstalling the app or clearing its data removes local drafts.
+- **Export → AMSS** saves the multitrack project and its source audio. Keep your original files, especially if you also use the web editor. Some project settings and audio formats can change during conversion.
+- **Export → WAV or MP3** renders a mix for listening or sharing. FLAC and M4A appear on supported devices. Enable **Export selection only** to render just the selected range.
+- **ID3 tags** lets you edit MP3 metadata and cover art, then save a separate copy.
+
+Working copies use 48 kHz stereo floating-point audio. Allow about 1.29 GiB per hour of source material, plus room for edits and exports. Deleting a draft may leave shared audio files on the device.
+
+## Build and licensing
+
+Use JDK 17, Gradle 8.13, Android SDK 35, Build Tools 35.0.0, NDK 28.2.13676358, and CMake 3.22.1. Set JAVA_HOME and ANDROID_HOME, then run these commands in PowerShell.
+
+```powershell
+cd Audiomass-android-1.0.0
+./tools/prepare-native.ps1
+gradle :audio-core:test assembleDebug
+```
+
+The project folder retains its original name. To use a custom native source directory, pass it to the script with `-native` and to Gradle with `-PaudioDeps=`. See the [native build notes](Audiomass-android-1.0.0/docs/native.md).
+
+Based on [AudioMass](https://github.com/pkalogiros/audiomass) by Pantelis Kalogiros. See the [MIT license](Audiomass-android-1.0.0/LICENSE), [upstream notices](Audiomass-android-1.0.0/THIRD_PARTY_NOTICES.md), and [Android notices](Audiomass-android-1.0.0/NOTICE.md). The release includes source packages for LAME and RNNoise.

@@ -7,6 +7,29 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RenderTest {
+    @Test fun readAheadAndSeek() {
+        val dir=Files.createTempDirectory("window").toFile()
+        try {
+            val src=StoreWriter(dir).use { w ->
+                repeat(16600) {w.append(it.toFloat(),-it.toFloat())}
+                w.commit()
+            }
+            DiskReader(dir).use { reader ->
+                val data=FloatArray(BLOCK*2)
+                repeat(32) { i->
+                    reader.read(src,512L*i,512,data)
+                    assertEquals((512*i).toFloat(),data.first(),0f)
+                    assertEquals(-(512*i+511).toFloat(),data[1023],0f)
+                }
+                assertEquals(2,reader.diskReads)
+                for(pos in listOf(16200L,0L,8111L,111L)) {
+                    reader.read(src,pos,400,data)
+                    assertEquals(pos.toFloat(),data[0],0f)
+                    assertEquals(-(pos+399).toFloat(),data[799],0f)
+                }
+            }
+        } finally { dir.listFiles()?.forEach {it.delete()};dir.delete() }
+    }
     private val reader=object: Reader {
         override fun read(source: Source,first: Long,n: Int,buffer: FloatArray) {
             repeat(n) { buffer[it*2]=1f; buffer[it*2+1]=-1f }

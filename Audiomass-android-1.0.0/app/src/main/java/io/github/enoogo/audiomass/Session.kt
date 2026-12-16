@@ -1,5 +1,8 @@
 package io.github.enoogo.audiomass
 
+import audio.tr
+import audio.bilingual
+
 import android.app.Application
 import android.content.*
 import android.media.AudioManager
@@ -15,17 +18,25 @@ import kotlin.math.*
 
 fun time(value: Long): String {
     val ms = value/48
-    return String.format(Locale.ROOT,"%02d:%02d.%03d",ms/60000,ms/1000%60,ms%1000)
+    return (ms/60000).toString().padStart(2,'0')+":"+(ms/1000%60).toString().padStart(2,'0')+"."+(ms%1000).toString().padStart(3,'0')
 }
 
 class Session(val app: Application) : AndroidViewModel(app) {
     val dir = File(app.filesDir,"sources").apply { mkdirs() }
-    val engine: AudioEngine = AndroidEngine(app,dir) { values ->
-        viewModelScope.launch(Dispatchers.Main.immediate) { levels=values }
+    var singleClip=false
+    val analyzer=SpectrumFeed()
+    val engine: AudioEngine = AndroidEngine(app,dir,analyzer) { values,lanes ->
+        viewModelScope.launch(Dispatchers.Main.immediate) { levels=values;lanePeaks=lanes }
     }
     var recording by mutableStateOf(false)
     var recorded by mutableLongStateOf(0)
     var inputPeak by mutableFloatStateOf(0f)
+    var recordingWave by mutableStateOf(FloatArray(120))
+    var lanePeaks by mutableStateOf(FloatArray(0))
+    @Volatile private var livePlan=MixPlan(Project())
+    fun monitor(p:Project) {
+        if(playing && livePlan.sameTimeline(p))livePlan=MixPlan(p)
+    }
     var openEditor by mutableStateOf(false)
     var sharedFile by mutableStateOf<Uri?>(null)
     var shareMime="audio/*"
@@ -89,8 +100,8 @@ class Session(val app: Application) : AndroidViewModel(app) {
         busy=label
         work=viewModelScope.launch {
             try { action() }
-            catch (e: CancellationException) { status="操作已取消" }
-            catch (e: Exception) { status=e.message ?: "无法完成操作" }
+            catch (e: CancellationException) { status=tr("操作已取消") }
+            catch (e: Exception) { status=e.message ?: tr("无法完成操作") }
             finally { busy="" }
         }
     }
@@ -100,7 +111,7 @@ class Session(val app: Application) : AndroidViewModel(app) {
         selected=clipId ?: track?.clips?.firstOrNull()?.id ?: -1L
     }
     fun commit(value: Project, remember: Boolean=true) {
-        pause()
+        if(playing && livePlan.sameTimeline(value))livePlan=MixPlan(value) else pause()
         if(remember && project!=value) {
             history.push(project)
             undoCount=min(undoCount+1,64)
@@ -127,27 +138,38 @@ class Session(val app: Application) : AndroidViewModel(app) {
         select(0)
     }
     fun update(t: Track) { commit(project.replace(index,t)) }
-    fun importShared(items:List<Uri>)=task("导入分享的音频") {
+    fun importShared(items:List<Uri>,append:Boolean=false)=task(tr("导入分享的音频")) {
+        require(items.size<=64){bilingual("一次最多导入 64 个文件","Select up to 64 files at a time.")}
         val added=items.mapIndexed { i,uri ->
-            busy="正在导入 ${i+1} / ${items.size}"
+            busy=bilingual("正在导入 ${i+1} / ${items.size}","Importing ${i+1} of ${items.size}…")
             val source=engine.decode(uri)
             val name=withContext(Dispatchers.IO) {
                 runCatching {app.contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use {
                     if(it.moveToFirst())it.getString(0) else null
                 }}.getOrNull()
-            } ?: "音频 ${i+1}"
+            } ?: bilingual("音频 ${i+1}","Audio ${i+1}")
             Track(name,listOf(Clip(id(),source)))
         }
-        val i=project.tracks.size
-        commit(project.copy(tracks=project.tracks+added))
-        select(i);cursor=0;range=null;openEditor=true
+        val current=track
+        if(append && current!=null) {
+            var pos=current.clips.maxOfOrNull {it.end} ?: 0L
+            val more=added.map { t->t.clips.single().copy(name=t.name,start=pos).also { pos=it.end } }
+            update(current.copy(clips=current.clips+more))
+            select(index,more.first().id)
+            cursor=more.first().start
+        } else {
+            val i=project.tracks.size
+            commit(project.copy(tracks=project.tracks+added))
+            select(i);cursor=0
+        }
+        range=null;openEditor=true
     }
-    fun openAudio(uri: Uri, append: Boolean, done: ()->Unit) = task("正在解码") {
+    fun openAudio(uri: Uri, append: Boolean, done: ()->Unit) = task(tr("正在解码")) {
         val source=engine.decode(uri)
         val name=withContext(Dispatchers.IO) {
             runCatching { app.contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use {
                 if (it.moveToFirst()) it.getString(0) else null
-            } }.getOrNull() ?: "音频 ${project.tracks.size+1}"
+            } }.getOrNull() ?: bilingual("音频 ${project.tracks.size+1}","Audio ${project.tracks.size+1}")
         }
         val clip=Clip(id(),source,if(append) track?.clips?.maxOfOrNull { it.end } ?: 0 else 0,name=name)
         if (append && track!=null) {
@@ -159,7 +181,7 @@ class Session(val app: Application) : AndroidViewModel(app) {
         }
         range=null
         cursor=clip.start
-        status="已导入 $name"
+        status=bilingual("已导入 $name","Imported $name")
         done()
     }
     fun pause() { generation++; player?.cancel(); playing=false }
@@ -176,12 +198,13 @@ class Session(val app: Application) : AndroidViewModel(app) {
         val begin=if (cursor in span.start until span.end && !loop) cursor else span.start
         val token=++generation
         val snapshot=project
+        livePlan=MixPlan(snapshot)
         val old=player
         playing=true
         player=viewModelScope.launch {
             try {
                 old?.join()
-                engine.play(snapshot,Span(begin,span.end),loop) { frame ->
+                engine.play(snapshot,Span(begin,span.end),loop,{livePlan}) { frame ->
                     viewModelScope.launch(Dispatchers.Main.immediate) {
                         if(token==generation) {
                             cursor=frame
@@ -193,7 +216,7 @@ class Session(val app: Application) : AndroidViewModel(app) {
                 }
                 if(token==generation) cursor=span.start
             } catch (_: CancellationException) {
-            } catch(e: Exception) { status=e.message ?: "播放失败" }
+            } catch(e: Exception) { status=e.message ?: tr("播放失败") }
             finally { if(token==generation) playing=false }
         }
     }

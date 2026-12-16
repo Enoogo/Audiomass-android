@@ -1,5 +1,8 @@
 package io.github.enoogo.audiomass
 
+import audio.tr
+import audio.bilingual
+
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
@@ -7,21 +10,28 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.geometry.*
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import audio.*
 import java.io.*
 import kotlin.math.*
 import kotlinx.coroutines.*
 
-private suspend fun waveform(dir: File, t: Track, from: Long, width: Long): FloatArray = withContext(Dispatchers.IO) {
-    val bins=1024
+private data class WaveTile(val image:ImageBitmap,val start:Long,val span:Long)
+
+private suspend fun waveform(dir: File, t: Track, from: Long, width: Long, bins:Int):WaveTile = withContext(Dispatchers.IO) {
     val points=FloatArray(bins*2)
     val dense=width>=bins*256L
     val stride=if(dense) 256 else 1
+    val data=ByteArray(65536)
+    val bytes=java.nio.ByteBuffer.wrap(data).order(if(dense) java.nio.ByteOrder.BIG_ENDIAN else java.nio.ByteOrder.LITTLE_ENDIAN)
     for(c in t.clips) {
         if(c.source.id=="silence")continue
         val a=max(from,c.start)
@@ -30,8 +40,6 @@ private suspend fun waveform(dir: File, t: Track, from: Long, width: Long): Floa
         val first=c.offset+(a-c.start)
         val last=c.offset+(b-c.start)
         val file=File(dir,c.source.id+if(dense) ".peaks" else ".pcm")
-        val data=ByteArray(65536)
-        val bytes=java.nio.ByteBuffer.wrap(data).order(if(dense) java.nio.ByteOrder.BIG_ENDIAN else java.nio.ByteOrder.LITTLE_ENDIAN)
         var pos=first/stride*stride
         RandomAccessFile(file,"r").use { input ->
             input.seek(pos/stride*8)
@@ -56,7 +64,23 @@ private suspend fun waveform(dir: File, t: Track, from: Long, width: Long): Floa
             }
         }
     }
-    points
+    ensureActive()
+    // Rasterize once per visible region. Scrolling and playback reuse this texture.
+    val image=android.graphics.Bitmap.createBitmap(bins,192,android.graphics.Bitmap.Config.ARGB_8888)
+    val lines=FloatArray(bins*4)
+    var count=0
+    for(i in 0 until bins) {
+        val hi=points[2*i+1].coerceIn(0f,1f)
+        val lo=points[2*i].coerceIn(-1f,0f)
+        if(hi==0f && lo==0f)continue
+        lines[count++]=i+.5f;lines[count++]=96-hi*91-.5f
+        lines[count++]=i+.5f;lines[count++]=96-lo*91+.5f
+    }
+    android.graphics.Canvas(image).drawLines(lines,0,count,android.graphics.Paint().apply {
+        color=android.graphics.Color.WHITE;strokeWidth=1f
+    })
+    image.prepareToDraw()
+    WaveTile(image.asImageBitmap(),from,width)
 }
 
 @Composable
@@ -65,10 +89,18 @@ fun Timeline(s: Session, i: Int, mode: String, tall: Boolean) {
     val from=s.viewStart
     val width=s.visible
     val cs=MaterialTheme.colorScheme
-    val peaks by produceState(FloatArray(0),t.clips,from,width) {
-        delay(35)
-        try { value=waveform(s.dir,t,from,width) } catch (_: IOException) { value=FloatArray(0) }
+    val half=maxOf(1L,width/2)
+    val start=maxOf(0L,from/half*half-half/2)
+    val span=minOf(width*2,s.project.duration-start).coerceAtLeast(1)
+    val tile by key(t.clips) {
+        produceState<WaveTile?>(null,start,span,width) {
+            delay(24)
+            val bins=(1024.0*span/width).roundToInt().coerceIn(1024,2048)
+            try { value=waveform(s.dir,t,start,span,bins) } catch (_: IOException) { value=null }
+        }
     }
+    val waveColor=if(t.mute)cs.outline else cs.primary
+    val tint=remember(waveColor) { ColorFilter.tint(waveColor) }
     var preview by remember(t.clips) { mutableStateOf<Long?>(null) }
     fun frame(x: Float,w: Int)=s.grid((s.viewStart+s.visible.toDouble()*x.coerceIn(0f,w.toFloat())/w).roundToLong()).coerceIn(0,s.project.duration)
     fun pick(at: Long) {
@@ -77,12 +109,17 @@ fun Timeline(s: Session, i: Int, mode: String, tall: Boolean) {
     }
     var destination by remember { mutableIntStateOf(i) }
     fun lane(j:Int)=(s.laneHeight*s.project.tracks[j].height).coerceIn(56f,380f)
-    Canvas(Modifier.fillMaxWidth().height(if(tall) (s.laneHeight+80).dp else lane(i).dp)
-        .semantics { contentDescription="轨道 ${t.name}，从 ${time(from)} 到 ${time(from+width)}" }
+    Box(Modifier.fillMaxWidth().height(if(tall) (s.laneHeight+80).dp else lane(i).dp).clipToBounds()) {
+    Canvas(Modifier.matchParentSize().graphicsLayer()
+        .semantics { contentDescription=bilingual("轨道 ${t.name}，从 ${time(from)} 到 ${time(from+width)}","Track ${t.name}, from ${time(from)} to ${time(from+width)}") }
         .pointerInput(from,width,t) {
             detectTapGestures(onTap={ p ->
                 val at=frame(p.x,size.width)
                 pick(at); s.range=null; s.seek(at)
+            },onLongPress={p->
+                val at=frame(p.x,size.width)
+                s.pause();pick(at);s.cursor=at;s.range=null
+                s.commandSheet="剪辑"
             },onDoubleTap={ p ->
                 val at=frame(p.x,size.width)
                 pick(at); s.pause()
@@ -184,13 +221,11 @@ fun Timeline(s: Session, i: Int, mode: String, tall: Boolean) {
         }
         s.range?.let { drawRect(cs.secondaryContainer.copy(.8f),Offset(px(it.start),0f),Size(max(0f,px(it.end)-px(it.start)),size.height)) }
         drawLine(cs.outline,Offset(0f,mid),Offset(size.width,mid))
-        val bars=peaks
-        for(j in 0 until bars.size/2) {
-            val x=j*size.width/1024
-            val hi=bars[j*2+1].coerceIn(0f,1f)
-            val lo=bars[j*2].coerceIn(-1f,0f)
-            if (hi>0 || lo<0) drawLine(if(t.mute) cs.outline else cs.primary,
-                Offset(x,mid-hi*mid*.95f),Offset(x,mid-lo*mid*.95f),max(1f,size.width/1024))
+        tile?.let { cached ->
+            val left=((cached.start-from).toDouble()*size.width/width).roundToInt()
+            val w=(cached.span.toDouble()*size.width/width).roundToInt()
+            if(w in 1..65535)drawImage(cached.image,dstOffset=IntOffset(left,0),
+                dstSize=IntSize(w,size.height.roundToInt()),colorFilter=tint)
         }
         for(m in s.project.markers) {
             val color=runCatching { Color(android.graphics.Color.parseColor(m.color)) }.getOrDefault(cs.secondary)
@@ -204,11 +239,19 @@ fun Timeline(s: Session, i: Int, mode: String, tall: Boolean) {
                 drawCircle(cs.primary,6.dp.toPx(),Offset(col,if(point==span.start)6.dp.toPx() else size.height-6.dp.toPx()))
             }
         }
-        val x=px(s.cursor)
-        drawLine(cs.tertiary,Offset(x,0f),Offset(x,size.height),2.dp.toPx())
-        drawPath(Path().apply { moveTo(x-10,0f); lineTo(x+10,0f);lineTo(x,16f);close() },cs.tertiary)
     }
-    if(preview!=null) Text("移动到第 ${destination+1} 轨   ${time(preview!!)}",color=cs.primary)
+    // Playback only translates this narrow layer. The waveform never reads the playhead.
+    var pixels by remember { mutableIntStateOf(0) }
+    Spacer(Modifier.matchParentSize().onSizeChanged { pixels=it.width })
+    Canvas(Modifier.width(12.dp).fillMaxHeight().graphicsLayer {
+        translationX=((s.cursor-from).toDouble()/width*pixels).toFloat()-size.width/2
+    }) {
+        val x=size.width/2
+        drawLine(cs.tertiary,Offset(x,0f),Offset(x,size.height),2.dp.toPx())
+        drawPath(Path().apply { moveTo(0f,0f); lineTo(size.width,0f);lineTo(x,x);close() },cs.tertiary)
+    }
+    }
+    if(preview!=null) Text(bilingual("移动到第 ${destination+1} 轨   ${time(preview!!)}","Move to track ${destination+1}   ${time(preview!!)}"),color=cs.primary)
 }
 
 @Composable
@@ -219,11 +262,11 @@ fun Tools(content: @Composable RowScope.()->Unit) {
 
 
 @Composable
-fun Adjust(label: String, original: Float, limits: ClosedFloatingPointRange<Float>, apply: (Float)->Unit) {
+fun Adjust(label: String, original: Float, limits: ClosedFloatingPointRange<Float>, monitor:((Float)->Unit)?=null,apply: (Float)->Unit) {
     var value by remember(original) { mutableFloatStateOf(original) }
     Row(verticalAlignment=Alignment.CenterVertically) {
         Text("$label  "+String.format(java.util.Locale.ROOT,"%.2f",value),Modifier.width(134.dp))
-        Slider(value,{value=it},valueRange=limits,onValueChangeFinished={apply(value)})
+        Slider(value,{value=it;monitor?.invoke(it)},valueRange=limits,onValueChangeFinished={apply(value)})
     }
 }
 
@@ -232,15 +275,15 @@ fun SelectionDialog(s: Session, close: ()->Unit) {
     var a by remember { mutableStateOf(seconds(s.range?.start ?: s.cursor).toString()) }
     var b by remember { mutableStateOf(seconds(s.range?.end ?: s.project.duration).toString()) }
     var error by remember { mutableStateOf(false) }
-    AlertDialog(onDismissRequest=close,title={Text("精确选区")},text={Column {
-        OutlinedTextField(a,{a=it},label={Text("开始时间（秒）")},singleLine=true)
-        OutlinedTextField(b,{b=it},label={Text("结束时间（秒）")},singleLine=true)
-        if(error) Text("请输入有效起止时间",color=MaterialTheme.colorScheme.error)
+    AlertDialog(onDismissRequest=close,title={Text(tr("精确选区"))},text={Column {
+        OutlinedTextField(a,{a=it},label={Text(tr("开始时间（秒）"))},singleLine=true)
+        OutlinedTextField(b,{b=it},label={Text(tr("结束时间（秒）"))},singleLine=true)
+        if(error) Text(tr("请输入有效起止时间"),color=MaterialTheme.colorScheme.error)
     }},confirmButton={TextButton({
         runCatching {
             val span=Span(frames(a.toDouble()),frames(b.toDouble()))
             require(span.end<=s.project.duration)
             s.pause(); s.range=span; s.cursor=span.start; close()
         }.onFailure { error=true }
-    }) {Text("确定")}},dismissButton={TextButton(close){Text("取消")}})
+    }) {Text(tr("确定"))}},dismissButton={TextButton(close){Text(tr("取消"))}})
 }

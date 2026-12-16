@@ -60,32 +60,75 @@ interface Reader : Closeable {
     override fun close() {}
 }
 class DiskReader(private val directory: File) : Reader {
-    private val files = mutableMapOf<String, RandomAccessFile>()
-    private val data = ByteBuffer.allocate(BLOCK*8).order(ByteOrder.LITTLE_ENDIAN)
+    // One read-ahead window per active source. Bound both descriptors and memory.
+    private class Window(val file: RandomAccessFile) {
+        val pcm = ByteBuffer.allocate(BLOCK*4*8).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+        var start = -1L
+        var end = -1L
+    }
+    private val files = object:LinkedHashMap<String,Window>(32,.75f,true) {
+        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<String,Window>):Boolean {
+            if(size<=32)return false
+            eldest.value.file.close()
+            return true
+        }
+    }
+    private val data = ByteBuffer.allocate(BLOCK*4*8).order(ByteOrder.LITTLE_ENDIAN)
+    private val floats = data.asFloatBuffer()
+    internal var diskReads=0
+        private set
     override fun read(source: Source, first: Long, n: Int, buffer: FloatArray) {
         require(n in 0..BLOCK && first >= 0 && first <= source.length-n)
-        if(source.id=="silence") { buffer.fill(0f,0,n*2);return }
+        if(n==0 || source.id=="silence") { buffer.fill(0f,0,n*2);return }
         val f = files.getOrPut(source.id) {
             require(source.id.matches(Regex("[a-zA-Z0-9-]+")))
-            RandomAccessFile(File(directory,source.id+".pcm"),"r")
+            Window(RandomAccessFile(File(directory,source.id+".pcm"),"r"))
         }
-        if (f.filePointer != first*8) f.seek(first*8)
-        f.readFully(data.array(),0,n*8)
-        data.asFloatBuffer().get(buffer,0,n*2)
+        if(first<f.start || first+n>f.end) {
+            val count=min(source.length-first,BLOCK*4L).toInt()
+            if(f.end!=first)f.file.seek(first*8)
+            f.file.readFully(data.array(),0,count*8)
+            diskReads++
+            floats.clear();floats.limit(count*2)
+            f.pcm.clear();f.pcm.put(floats)
+            f.start=first;f.end=first+count
+        }
+        f.pcm.position(((first-f.start)*2).toInt())
+        f.pcm.get(buffer,0,n*2)
     }
-    override fun close() { files.values.forEach { it.close() }; files.clear() }
+    override fun close() { files.values.forEach { it.file.close() }; files.clear() }
+}
+
+class MixPlan(val project: Project) {
+    private val solo = project.tracks.any { it.solo }
+    class Lane(val track:Track,val index:Int) {
+        val left=track.volume*(1-max(track.pan,0f))
+        val right=track.volume*(1+min(track.pan,0f))
+    }
+    val audible=project.tracks.mapIndexedNotNull { i,t ->
+        if(t.mute || (solo && !t.solo))null else Lane(t,i)
+    }
+    fun sameTimeline(other:Project):Boolean = project.tracks.size==other.tracks.size &&
+        project.tracks.indices.all { project.tracks[it].clips===other.tracks[it].clips }
 }
 
 class Mixer(val project: Project, private val reader: Reader) : Closeable {
     private val work = FloatArray(BLOCK*2)
-    private val audible = project.tracks.filter { !it.mute && (!project.tracks.any { tr -> tr.solo } || it.solo) }
+    private val laneBuffer=FloatArray(BLOCK*2)
+    private val fixed=MixPlan(project)
+    private val peaks=FloatArray(project.tracks.size)
+    fun takePeaks()=peaks.copyOf().also {peaks.fill(0f)}
+    var live:MixPlan?=null
     fun render(start: Long, n: Int, out: FloatArray) {
         require(n in 0..BLOCK && start >= 0 && start <= Long.MAX_VALUE-n)
         out.fill(0f,0,n*2)
-        for (track in audible) {
-            val left = track.volume * (1-max(track.pan,0f))
-            val right = track.volume * (1+min(track.pan,0f))
-            for (clip in track.clips) {
+        val plan=live ?: fixed
+        for (lane in plan.audible) {
+            val left=lane.left
+            val right=lane.right
+            val target=if(live!=null)laneBuffer else out
+            if(target===laneBuffer)target.fill(0f,0,n*2)
+            for (clip in lane.track.clips) {
                 val a = max(start,clip.start)
                 val b = min(start+n,clip.end)
                 if (a >= b) continue
@@ -94,14 +137,22 @@ class Mixer(val project: Project, private val reader: Reader) : Closeable {
                 var k = ((a-start)*2).toInt()
                 for (j in 0 until count) {
                     val gain = clip.level(a-clip.start+j)
-                    out[k++] += work[j*2]*gain*left
-                    out[k++] += work[j*2+1]*gain*right
+                    target[k++] += work[j*2]*gain*left
+                    target[k++] += work[j*2+1]*gain*right
                 }
+            }
+            if(target===laneBuffer) {
+                var peak=peaks[lane.index]
+                for(j in 0 until n*2) {
+                    out[j]+=target[j]
+                    peak=max(peak,abs(target[j]))
+                }
+                peaks[lane.index]=peak
             }
         }
         for (j in 0 until n*2) {
-            out[j] *= project.master
-            require(out[j].isFinite()) { "无效的音频样本" }
+            out[j] *= plan.project.master
+            require(out[j].isFinite()) { tr("无效的音频样本") }
         }
     }
     override fun close() = reader.close()
@@ -144,7 +195,7 @@ class StoreWriter(private val directory: File, val id: String = java.util.UUID.r
         private set
     fun append(l: Float,r: Float) {
         require(l.isFinite() && r.isFinite())
-        if (count % (BLOCK*256) == 0L) check(directory.usableSpace > 16*1024*1024) { "存储空间不足" }
+        if (count % (BLOCK*256) == 0L) check(directory.usableSpace > 16*1024*1024) { tr("存储空间不足") }
         block.putFloat(l).putFloat(r)
         low=minOf(low,l,r); high=maxOf(high,l,r)
         count++
@@ -160,7 +211,7 @@ class StoreWriter(private val directory: File, val id: String = java.util.UUID.r
         low=1f; high=-1f
     }
     fun commit(): Source {
-        check(count > 0) { "没有可用音频" }
+        check(count > 0) { tr("没有可用音频") }
         if(count%256!=0L) saveLevel()
         levels.close()
         flush(); stream.close(); saved = true

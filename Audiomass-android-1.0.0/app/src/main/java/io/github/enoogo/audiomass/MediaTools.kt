@@ -1,5 +1,8 @@
 package io.github.enoogo.audiomass
 
+import audio.tr
+import audio.bilingual
+
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.*
@@ -22,7 +25,7 @@ fun writeSession(p: Project,dir: File,file: File,checkCancel: ()->Unit) {
     }
     saveAmss(p,dir,file,markers.toString().toByteArray(),checkCancel)
 }
-fun Session.load(uri: Uri)=task("导入多轨工程") {
+fun Session.load(uri: Uri)=task(tr("导入多轨工程")) {
     val first=reserveIds()
     val p=withContext(Dispatchers.IO) {
         val temp=File.createTempFile("session",".tmp",app.cacheDir)
@@ -43,7 +46,7 @@ fun Session.load(uri: Uri)=task("导入多轨工程") {
             val markers=if(bytes.isEmpty()) JSONArray() else JSONArray(String(bytes))
             project.copy(markers=List(markers.length()) { i ->
                 val m=markers.getJSONObject(i)
-                Marker(frames(m.getDouble("time")).coerceIn(0,project.duration),m.optString("name","标记"),
+                Marker(frames(m.getDouble("time")).coerceIn(0,project.duration),m.optString("name",bilingual("标记","Marker")),
                     m.optString("color","#EE9B48"),m.optBoolean("loop",false))
             })
         } finally { temp.delete() }
@@ -56,11 +59,11 @@ fun Session.load(uri: Uri)=task("导入多轨工程") {
     laneHeight=p.view.rowHeight.roundToInt()
     zoom=(seconds(p.duration)*p.view.pixelsPerSecond/timelineDp).toFloat().coerceIn(1f,8192f)
     viewStart=(cursor-visible/2).coerceIn(0,max(0L,p.duration-visible))
-    status="工程已打开"
+    status=tr("工程已打开")
 }
 
-fun Session.applyFx(effect: Effect,value: Float,preview: Boolean,opts: FxSettings=FxSettings()) = task(if(preview)"效果试听" else "正在应用效果") {
-    val orig=clip ?: error("请先选择片段")
+fun Session.applyFx(effect: Effect,value: Float,preview: Boolean,opts: FxSettings=FxSettings()) = task(if(preview)tr("效果试听") else tr("正在应用效果")) {
+    val orig=clip ?: error(tr("请先选择片段"))
     val t=track!!
     val part=piece()
     val c=if(preview) part.copy(length=min(part.length,8L*RATE)) else part
@@ -71,13 +74,13 @@ fun Session.applyFx(effect: Effect,value: Float,preview: Boolean,opts: FxSetting
             Effect.GRAPHIC, Effect.PARAMETRIC, Effect.LUFS, Effect.STRETCH, Effect.SILENCE, Effect.LOOP,
             Effect.DECLICK, Effect.REPAIR, Effect.AUTOMATE, Effect.LEFT, Effect.RIGHT ->
                 studioEffect(dir,c,effect,value,opts) { job.ensureActive() }
-            else -> processClip(dir,c,effect,value) { job.ensureActive() }
+            else -> processClip(dir,c,effect,value,opts.knobs) { job.ensureActive() }
         }
     }
     val result=Clip(id(),source,c.start,fadeIn=c.fadeIn,fadeOut=c.fadeOut,gain=c.gain,name=c.name)
     if(preview) {
         try {
-            val tmp=Project(listOf(Track("试听",listOf(result.copy(start=0)))))
+            val tmp=Project(listOf(Track(tr("试听"),listOf(result.copy(start=0)))))
             engine.play(tmp,Span(0,source.length),false) {}
         } finally {
             File(dir,source.id+".pcm").delete()
@@ -98,11 +101,11 @@ fun Session.applyFx(effect: Effect,value: Float,preview: Boolean,opts: FxSetting
         select(index,result.id)
         range=Span(result.start,result.end)
         cursor=result.start
-        status="已应用${effect.title}，可撤销"
+        status=bilingual("已应用${effect.title}，可撤销","Applied: ${effect.title}. Tap Undo to revert.")
     }
 }
 
-fun Session.measure() = task("正在计算响度与频谱") {
+fun Session.measure() = task(tr("正在计算响度与频谱")) {
     val span=range ?: Span(0,project.duration)
     val snapshot=project
     report=withContext(Dispatchers.IO) {
@@ -115,7 +118,7 @@ fun Session.measure() = task("正在计算响度与频谱") {
 @Composable
 fun MediaTools(s: Session,home: Boolean) {
     val permission=rememberLauncherForActivityResult(RequestPermission()) {
-        if(it) s.record() else s.status="未获得麦克风权限，原工程未改变"
+        if(it) s.record() else s.status=tr("未获得麦克风权限，原工程未改变")
     }
     val load=rememberLauncherForActivityResult(OpenDocument()) { if(it!=null)s.load(it) }
 
@@ -124,23 +127,23 @@ fun MediaTools(s: Session,home: Boolean) {
     }
     if(home) {
         Tools {
-            FilledTonalButton({permission.launch(android.Manifest.permission.RECORD_AUDIO)}) { Text("录音") }
-            OutlinedButton({load.launch(arrayOf("*/*"))}) {Text("打开工程")}
-            TextButton({s.demo()}) {Text("双轨示例")}
+            FilledTonalButton({permission.launch(android.Manifest.permission.RECORD_AUDIO)}) { Text(tr("录音")) }
+            OutlinedButton({load.launch(arrayOf("*/*"))}) {Text(tr("打开工程"))}
+            TextButton({s.demo()}) {Text(tr("双轨示例"))}
         }
         Tools {
-            OutlinedButton({s.commandSheet="网址"}) {Text("从网址导入")}
-            OutlinedButton({s.commandSheet="标签"}) {Text("ID3 标签")}
-            if(s.project.duration>0) TextButton({s.commandSheet="导出"}) {Text("导出")}
+            OutlinedButton({s.commandSheet="网址"}) {Text(tr("从网址导入"))}
+            OutlinedButton({s.commandSheet="标签"}) {Text(tr("ID3 标签"))}
+            if(s.project.duration>0) TextButton({s.commandSheet="导出"}) {Text(tr("导出"))}
         }
         HomeExtras(s)
     } else {
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
             listOf("剪辑","效果","混音","更多").forEach { name ->
                 TextButton({s.commandSheet=name},Modifier.weight(1f),enabled=name!="效果" || s.clip!=null,
-                    contentPadding=PaddingValues(0.dp)) {Text(name)}
+                    contentPadding=PaddingValues(0.dp)) {Text(tr(name))}
             }
-            TextButton({s.commandSheet="导出"},Modifier.weight(1f),enabled=s.project.duration>0,contentPadding=PaddingValues(0.dp)) {Text("导出")}
+            TextButton({s.commandSheet="导出"},Modifier.weight(1f),enabled=s.project.duration>0,contentPadding=PaddingValues(0.dp)) {Text(tr("导出"))}
         }
         StudioPanels(s)
     }
@@ -163,10 +166,10 @@ private fun ExportPanel(s: Session,close: ()->Unit,save: (String,Spec)->Unit) {
     var spec by remember { mutableStateOf(Spec(selection=s.range!=null)) }
     var name by remember { mutableStateOf("AudioMass") }
     val types=remember { Format.entries.filter { it.available() } }
-    AlertDialog(onDismissRequest=close,title={Text("导出")},text={
+    AlertDialog(onDismissRequest=close,title={Text(tr("导出"))},text={
         Column(Modifier.verticalScroll(rememberScrollState())) {
-            OutlinedTextField(name,{name=it.take(80)},singleLine=true,label={Text("文件名")})
-            Text("格式",Modifier.padding(top=12.dp))
+            OutlinedTextField(name,{name=it.take(80)},singleLine=true,label={Text(tr("文件名"))})
+            Text(tr("格式"),Modifier.padding(top=12.dp))
             types.chunked(3).forEach { row ->
                 Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
                     row.forEach { fmt ->
@@ -174,36 +177,36 @@ private fun ExportPanel(s: Session,close: ()->Unit,save: (String,Spec)->Unit) {
                     }
                 }
             }
-            if(spec.format==Format.AMSS) Text("保存完整多轨工程及素材，支持继续编辑。")
+            if(spec.format==Format.AMSS) Text(tr("保存完整多轨工程及素材，支持继续编辑。"))
             else {
-                Text("48 kHz · 包含所有可听轨道")
+                Text(tr("48 kHz · 包含所有可听轨道"))
                 Tools {
                     listOf(1,2).forEach { ch ->
-                        FilterChip(spec.channels==ch,{spec=spec.copy(channels=ch)},{ Text(if(ch==1)"单声道" else "立体声") })
+                        FilterChip(spec.channels==ch,{spec=spec.copy(channels=ch)},{ Text(if(ch==1)tr("单声道") else tr("立体声")) })
                     }
                 }
                 if(s.range!=null) Row(verticalAlignment=Alignment.CenterVertically) {
-                    Checkbox(spec.selection,{spec=spec.copy(selection=it)});Text("只导出选区")
+                    Checkbox(spec.selection,{spec=spec.copy(selection=it)});Text(tr("只导出选区"))
                 }
                 when(spec.format) {
                     Format.WAV -> {
-                        Tools { for(b in listOf(16,24,32)) FilterChip(spec.bits==b,{spec=spec.copy(bits=b)},{ Text(if(b==32)"32 浮点" else "$b 位") }) }
+                        Tools { for(b in listOf(16,24,32)) FilterChip(spec.bits==b,{spec=spec.copy(bits=b)},{ Text(if(b==32)tr("32 浮点") else bilingual("$b 位","${b}-bit")) }) }
                         if(spec.bits==16) Row(verticalAlignment=Alignment.CenterVertically) {
-                            Checkbox(spec.dither,{spec=spec.copy(dither=it)});Text("TPDF 抖动")
+                            Checkbox(spec.dither,{spec=spec.copy(dither=it)});Text(tr("TPDF 抖动"))
                         }
                     }
                     Format.FLAC -> {
-                        Text("压缩等级 ${spec.compression}")
+                        Text(bilingual("压缩等级 ${spec.compression}","Compression level ${spec.compression}"))
                         Slider(spec.compression.toFloat(),{spec=spec.copy(compression=it.roundToInt())},valueRange=0f..8f,steps=7)
                     }
                     else -> {
-                        Text("码率（kbps）")
+                        Text(tr("码率（kbps）"))
                         Tools { for(b in listOf(128,192,256)) FilterChip(spec.quality==b,{spec=spec.copy(quality=b)},{Text("$b")}) }
                     }
                 }
-                if(Format.MP3 !in types) Text("此设备未提供 MP3 编码器",style=MaterialTheme.typography.bodySmall)
+                if(Format.MP3 !in types) Text(tr("此设备未提供 MP3 编码器"),style=MaterialTheme.typography.bodySmall)
             }
         }
-    },confirmButton={Button({save(name.trim().replace('/','_').ifEmpty { "AudioMass" },spec)}) {Text("保存到…")}},
-        dismissButton={TextButton(close) {Text("取消")}})
+    },confirmButton={Button({save(name.trim().replace('/','_').ifEmpty { "AudioMass" },spec)}) {Text(tr("保存到…"))}},
+        dismissButton={TextButton(close) {Text(tr("取消"))}})
 }

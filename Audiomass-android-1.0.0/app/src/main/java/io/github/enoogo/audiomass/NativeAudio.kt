@@ -1,5 +1,8 @@
 package io.github.enoogo.audiomass
 
+import audio.tr
+import audio.bilingual
+
 import audio.*
 import java.io.File
 import kotlin.math.min
@@ -16,7 +19,7 @@ internal object NativeAudio {
 
     fun mp3(file: File, spec: Spec, mixer: Mixer, span: Span, progress: (Long)->Unit) {
         val handle=openEncoder(spec.channels,spec.quality)
-        check(handle!=0L) { "MP3 编码器初始化失败" }
+        check(handle!=0L) { tr("MP3 编码器初始化失败") }
         try {
             val pcm=FloatArray(BLOCK*2)
             val bytes=ByteArray(12288)
@@ -27,14 +30,14 @@ internal object NativeAudio {
                     val count=min(BLOCK.toLong(),span.end-frame).toInt()
                     if(count>0) mixer.render(frame,count,pcm)
                     val n=encode(handle,pcm,count,bytes)
-                    check(n>=0) { "MP3 编码出错" }
+                    check(n>=0) { tr("MP3 编码出错") }
                     stream.write(bytes,0,n)
                     if(count==0) break
                     frame+=count
                 }
             }
             val n=finalHeader(handle,bytes)
-            check(n>0 && file.length()>=n) { "无法写入 MP3 延迟与填充信息" }
+            check(n>0 && file.length()>=n) { tr("无法写入 MP3 延迟与填充信息") }
             java.io.RandomAccessFile(file,"rw").use { it.write(bytes,0,n) }
         } finally { closeEncoder(handle) }
     }

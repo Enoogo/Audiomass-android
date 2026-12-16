@@ -16,8 +16,8 @@ android {
         applicationId = "io.github.enoogo.audiomass"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
         externalNativeBuild.cmake {
             arguments += "-DAUDIO_DEPS=" + depsRoot.invariantSeparatorsPath
         }
@@ -65,5 +65,5 @@ tasks.register<Copy>("deliverApk") {
     dependsOn("assembleRelease")
     from(layout.buildDirectory.dir("outputs/apk/release")) { include("app-release.apk") }
     into(providers.gradleProperty("deliveryDir").orElse(rootProject.layout.projectDirectory.dir("delivery").asFile.path))
-    rename { "AudioMass-Android-1.1.0.apk" }
+    rename { "AudioMass-Android-1.2.0.apk" }
 }
