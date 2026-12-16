@@ -122,12 +122,18 @@ fun MediaTools(s: Session,home: Boolean) {
     }
     val load=rememberLauncherForActivityResult(OpenDocument()) { if(it!=null)s.load(it) }
 
+    val convert=rememberLauncherForActivityResult(OpenDocument()) { uri ->
+        if(uri!=null){ s.pause();s.conversion=uri;s.commandSheet="导出" }
+    }
     val target=rememberLauncherForActivityResult(StartActivityForResult()) { result ->
-        if(result.resultCode==android.app.Activity.RESULT_OK) result.data?.data?.let { s.export(it,s.pendingExport) }
+        val source=s.conversion
+        val take=s.take
+        s.conversion=null;s.take=null
+        if(result.resultCode==android.app.Activity.RESULT_OK) result.data?.data?.let { s.export(it,s.pendingExport,source,take) }
     }
     if(home) {
         Tools {
-            FilledTonalButton({permission.launch(android.Manifest.permission.RECORD_AUDIO)}) { Text(tr("录音")) }
+            FilledTonalButton({s.commandSheet="录音"}) { Text(tr("录音")) }
             OutlinedButton({load.launch(arrayOf("*/*"))}) {Text(tr("打开工程"))}
             TextButton({s.demo()}) {Text(tr("双轨示例"))}
         }
@@ -136,6 +142,11 @@ fun MediaTools(s: Session,home: Boolean) {
             OutlinedButton({s.commandSheet="标签"}) {Text(tr("ID3 标签"))}
             if(s.project.duration>0) TextButton({s.commandSheet="导出"}) {Text(tr("导出"))}
         }
+        Tools {
+            OutlinedButton({convert.launch(arrayOf("*/*"))}) {Text(bilingual("格式转换","Convert file"))}
+            OutlinedButton({s.commandSheet="PCM"}) {Text(bilingual("导入裸 PCM","Import raw PCM"))}
+        }
+        FolderBrowser(s)
         HomeExtras(s)
     } else {
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
@@ -147,7 +158,9 @@ fun MediaTools(s: Session,home: Boolean) {
         }
         StudioPanels(s)
     }
-    if(s.commandSheet=="导出") ExportPanel(s,{s.commandSheet=""}) { name,v ->
+    if(s.commandSheet=="PCM") RawPanel(s)
+    if(s.commandSheet=="录音") RecorderPanel(s){permission.launch(android.Manifest.permission.RECORD_AUDIO)}
+    if(s.commandSheet=="导出") ExportPanel(s,{s.commandSheet="";s.conversion=null;s.take=null}) { name,v ->
         s.pendingExport=v
         s.commandSheet=""
         val mime=if(v.format==Format.M4A)"audio/mp4" else v.format.mime
@@ -163,45 +176,54 @@ fun MediaTools(s: Session,home: Boolean) {
 
 @Composable
 private fun ExportPanel(s: Session,close: ()->Unit,save: (String,Spec)->Unit) {
-    var spec by remember { mutableStateOf(Spec(selection=s.range!=null)) }
+    val convert=s.conversion!=null || s.take!=null
+    var spec by remember { mutableStateOf(Spec(channels=if(s.take!=null && !s.recordStereo)1 else 2,selection=!convert && s.range!=null)) }
     var name by remember { mutableStateOf("AudioMass") }
-    val types=remember { Format.entries.filter { it.available() } }
-    AlertDialog(onDismissRequest=close,title={Text(tr("导出"))},text={
+    val types=remember { Format.entries.filter { it.available() && (!convert || it!=Format.AMSS) } }
+    AlertDialog(onDismissRequest=close,title={Text(if(s.take!=null)bilingual("导出录音","Export recording") else if(convert)bilingual("格式转换","Convert file") else tr("导出"))},text={
         Column(Modifier.verticalScroll(rememberScrollState())) {
             OutlinedTextField(name,{name=it.take(80)},singleLine=true,label={Text(tr("文件名"))})
             Text(tr("格式"),Modifier.padding(top=12.dp))
             types.chunked(3).forEach { row ->
                 Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
                     row.forEach { fmt ->
-                        FilterChip(spec.format==fmt,{spec=spec.copy(format=fmt)},{ Text(fmt.name) })
+                        FilterChip(spec.format==fmt,{spec=spec.copy(format=fmt,bits=if(fmt==Format.FLAC)16 else spec.bits,rate=spec.rate.takeIf {it in fmt.rates} ?: RATE)},{ Text(fmt.name) })
                     }
                 }
             }
             if(spec.format==Format.AMSS) Text(tr("保存完整多轨工程及素材，支持继续编辑。"))
             else {
-                Text(tr("48 kHz · 包含所有可听轨道"))
+                Text(if(s.take!=null)bilingual("录音已另存为草稿","Recording saved as a separate draft") else if(convert)bilingual("单文件转换，当前工程保持不变","Single file · project unchanged")
+                    else bilingual("包含所有可听轨道","All audible tracks"))
+                RateChooser(spec){spec=it}
                 Tools {
                     listOf(1,2).forEach { ch ->
                         FilterChip(spec.channels==ch,{spec=spec.copy(channels=ch)},{ Text(if(ch==1)tr("单声道") else tr("立体声")) })
                     }
                 }
-                if(s.range!=null) Row(verticalAlignment=Alignment.CenterVertically) {
+                if(!convert && s.range!=null) Row(verticalAlignment=Alignment.CenterVertically) {
                     Checkbox(spec.selection,{spec=spec.copy(selection=it)});Text(tr("只导出选区"))
                 }
                 when(spec.format) {
-                    Format.WAV -> {
+                    Format.WAV,Format.PCM,Format.AIFF,Format.AU,Format.CAF,Format.W64 -> {
                         Tools { for(b in listOf(16,24,32)) FilterChip(spec.bits==b,{spec=spec.copy(bits=b)},{ Text(if(b==32)tr("32 浮点") else bilingual("$b 位","${b}-bit")) }) }
-                        if(spec.bits==16) Row(verticalAlignment=Alignment.CenterVertically) {
+                        if(spec.format==Format.PCM) ToggleRow(bilingual("大端字节序","Big endian"),spec.bigEndian){spec=spec.copy(bigEndian=it)}
+                        if(spec.bits==16 && spec.format==Format.WAV) Row(verticalAlignment=Alignment.CenterVertically) {
                             Checkbox(spec.dither,{spec=spec.copy(dither=it)});Text(tr("TPDF 抖动"))
                         }
                     }
+                    Format.OGG,Format.OPUS -> {
+                        Text((if(spec.format==Format.OGG)"Vorbis" else "Opus")+bilingual(" 音质"," quality")+"  ${spec.vbr}/10")
+                        Slider(spec.vbr.toFloat(),{spec=spec.copy(vbr=it.roundToInt())},valueRange=0f..10f,steps=9)
+                    }
                     Format.FLAC -> {
+                        Tools { for(b in listOf(16,24)) FilterChip(spec.bits==b,{spec=spec.copy(bits=b)},{Text("$b bit")}) }
                         Text(bilingual("压缩等级 ${spec.compression}","Compression level ${spec.compression}"))
                         Slider(spec.compression.toFloat(),{spec=spec.copy(compression=it.roundToInt())},valueRange=0f..8f,steps=7)
                     }
                     else -> {
                         Text(tr("码率（kbps）"))
-                        Tools { for(b in listOf(128,192,256)) FilterChip(spec.quality==b,{spec=spec.copy(quality=b)},{Text("$b")}) }
+                        Tools { for(b in if(spec.format==Format.MP3)listOf(64,96,128,160,192,224,256,320) else listOf(128,192,256)) FilterChip(spec.quality==b,{spec=spec.copy(quality=b)},{Text("$b")}) }
                     }
                 }
                 if(Format.MP3 !in types) Text(tr("此设备未提供 MP3 编码器"),style=MaterialTheme.typography.bodySmall)
@@ -209,4 +231,79 @@ private fun ExportPanel(s: Session,close: ()->Unit,save: (String,Spec)->Unit) {
         }
     },confirmButton={Button({save(name.trim().replace('/','_').ifEmpty { "AudioMass" },spec)}) {Text(tr("保存到…"))}},
         dismissButton={TextButton(close) {Text(tr("取消"))}})
+}
+
+@Composable
+private fun RateChooser(spec:Spec,change:(Spec)->Unit) {
+    var menu by remember {mutableStateOf(false)}
+    Box {
+        OutlinedButton({menu=true},enabled=spec.format.rates.size>1) {
+            Text(bilingual("采样率","Sample rate")+"   ${spec.rate} Hz  ▾")
+        }
+        DropdownMenu(menu,{menu=false}) {
+            spec.format.rates.forEach { rate ->
+                DropdownMenuItem({Text("$rate Hz")},{change(spec.copy(rate=rate));menu=false})
+            }
+        }
+    }
+}
+
+@Composable
+private fun RawPanel(s:Session) {
+    var spec by remember {mutableStateOf(Spec(Format.PCM))}
+    val open=rememberLauncherForActivityResult(OpenDocument()) { uri ->
+        if(uri!=null) {
+            s.commandSheet=""
+            s.task(tr("正在解码")) {
+                val source=withContext(Dispatchers.IO) {
+                    val job=coroutineContext.job
+                    s.app.contentResolver.openFileDescriptor(uri,"r")?.use {
+                        NativeAudio.readSound(it.fd,s.dir,spec){job.ensureActive()}
+                    } ?: error(bilingual("无法读取 PCM 文件","Cannot read raw PCM"))
+                }
+                val clip=Clip(s.id(),source)
+                s.commit(s.project.copy(tracks=s.project.tracks+Track("PCM",listOf(clip))))
+                s.select(s.project.tracks.lastIndex)
+                s.cursor=0;s.range=null;s.openEditor=true
+            }
+        }
+    }
+    ToolSheet(bilingual("导入裸 PCM","Import raw PCM"),{s.commandSheet=""}) {
+        RateChooser(spec){spec=it}
+        Tools { for(n in 1..2)FilterChip(n==spec.channels,{spec=spec.copy(channels=n)},{Text(if(n==1)tr("单声道") else tr("立体声"))}) }
+        Tools { for(b in listOf(16,24,32))FilterChip(b==spec.bits,{spec=spec.copy(bits=b)},{Text(if(b==32)tr("32 浮点") else "$b bit")}) }
+        ToggleRow(bilingual("大端字节序","Big endian"),spec.bigEndian){spec=spec.copy(bigEndian=it)}
+        Button({open.launch(arrayOf("*/*"))}){Text(tr("选取文件"))}
+    }
+}
+
+@Composable
+private fun RecorderPanel(s:Session,start:()->Unit) {
+    var separate by remember {mutableStateOf(s.activePage=="项目")}
+    val devices=remember {
+        s.app.getSystemService(android.media.AudioManager::class.java)
+            .getDevices(android.media.AudioManager.GET_DEVICES_INPUTS)
+            .filter { it.type in listOf(3,7,11,12,15,22,26) }
+    }
+    val close={s.commandSheet=""}
+    ToolSheet(tr("录音"),close) {
+        ToggleRow(bilingual("独立录音 · 另存草稿","Separate recording · save draft"),separate){separate=it}
+        Text(bilingual("输入设备 · 连接 USB 麦克风后重新打开","Input · reopen after connecting a USB mic"))
+        FilterChip(s.recordDevice==0,{s.recordDevice=0},{Text(bilingual("跟随系统","System default"))})
+        for(device in devices) {
+            val type=when(device.type) {
+                11,12,22 -> "USB"
+                7,26 -> "Bluetooth"
+                15 -> bilingual("内置","Built-in")
+                else -> bilingual("耳机","Headset")
+            }
+            FilterChip(s.recordDevice==device.id,{s.recordDevice=device.id},{Text("$type · "+device.productName)})
+        }
+        ToggleRow(tr("立体声"),s.recordStereo){s.recordStereo=it}
+        Adjust(bilingual("输入增益 ×","Input gain ×"),s.recordGain,.1f..4f){s.recordGain=it}
+        Text(bilingual("录音时请保持前台。设备须支持所选通道。","Keep the app open. The device must support the selected channels."))
+        Button({s.independent=separate;close();start()},enabled=s.recordDevice==0 || devices.any {it.id==s.recordDevice}) {
+            Text(bilingual("开始录音","Start recording"))
+        }
+    }
 }

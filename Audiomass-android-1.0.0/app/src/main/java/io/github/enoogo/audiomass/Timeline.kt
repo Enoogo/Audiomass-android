@@ -26,7 +26,7 @@ import kotlinx.coroutines.*
 
 private data class WaveTile(val image:ImageBitmap,val start:Long,val span:Long)
 
-private suspend fun waveform(dir: File, t: Track, from: Long, width: Long, bins:Int):WaveTile = withContext(Dispatchers.IO) {
+private suspend fun waveform(dir: File, t: Track, from: Long, width: Long, bins:Int, stereo:Boolean):WaveTile = withContext(Dispatchers.IO) {
     val points=FloatArray(bins*2)
     val dense=width>=bins*256L
     val stride=if(dense) 256 else 1
@@ -42,7 +42,8 @@ private suspend fun waveform(dir: File, t: Track, from: Long, width: Long, bins:
         val file=File(dir,c.source.id+if(dense) ".peaks" else ".pcm")
         var pos=first/stride*stride
         RandomAccessFile(file,"r").use { input ->
-            input.seek(pos/stride*8)
+            val split=dense && input.readFloat().isNaN()
+            input.seek(pos/stride*8+if(split)4 else 0)
             while(pos<last) {
                 ensureActive()
                 val n=min(8192L,(last-pos+stride-1)/stride).toInt()
@@ -55,9 +56,12 @@ private suspend fun waveform(dir: File, t: Track, from: Long, width: Long, bins:
                     val left=(x.toDouble()*bins/width).toInt().coerceIn(0,bins-1)
                     val right=((x+stride).toDouble()*bins/width).toInt().coerceIn(left+1,bins)
                     val level=c.level(max(pos,first)-c.offset)
+                    val both=max(abs(l),abs(r))
+                    val upper=if(stereo && (!dense || split))abs(l) else both
+                    val lower=if(stereo && (!dense || split))abs(r) else both
                     for(j in left until right) {
-                        points[j*2]=min(points[j*2],min(l,r)*level)
-                        points[j*2+1]=max(points[j*2+1],max(l,r)*level)
+                        points[j*2]=min(points[j*2],-lower*level)
+                        points[j*2+1]=max(points[j*2+1],upper*level)
                     }
                     pos+=stride
                 }
@@ -92,15 +96,17 @@ fun Timeline(s: Session, i: Int, mode: String, tall: Boolean) {
     val half=maxOf(1L,width/2)
     val start=maxOf(0L,from/half*half-half/2)
     val span=minOf(width*2,s.project.duration-start).coerceAtLeast(1)
-    val tile by key(t.clips) {
+    val stereo=s.stereoColors
+    val tile by key(t.clips,stereo) {
         produceState<WaveTile?>(null,start,span,width) {
             delay(24)
             val bins=(1024.0*span/width).roundToInt().coerceIn(1024,2048)
-            try { value=waveform(s.dir,t,start,span,bins) } catch (_: IOException) { value=null }
+            try { value=waveform(s.dir,t,start,span,bins,stereo) } catch (_: IOException) { value=null }
         }
     }
     val waveColor=if(t.mute)cs.outline else cs.primary
     val tint=remember(waveColor) { ColorFilter.tint(waveColor) }
+    val lower=if(stereo && !t.mute)ColorFilter.tint(cs.tertiary) else tint
     var preview by remember(t.clips) { mutableStateOf<Long?>(null) }
     fun frame(x: Float,w: Int)=s.grid((s.viewStart+s.visible.toDouble()*x.coerceIn(0f,w.toFloat())/w).roundToLong()).coerceIn(0,s.project.duration)
     fun pick(at: Long) {
@@ -224,8 +230,10 @@ fun Timeline(s: Session, i: Int, mode: String, tall: Boolean) {
         tile?.let { cached ->
             val left=((cached.start-from).toDouble()*size.width/width).roundToInt()
             val w=(cached.span.toDouble()*size.width/width).roundToInt()
-            if(w in 1..65535)drawImage(cached.image,dstOffset=IntOffset(left,0),
-                dstSize=IntSize(w,size.height.roundToInt()),colorFilter=tint)
+            if(w in 1..65535)for(ch in 0..1)drawImage(cached.image,
+                srcOffset=IntOffset(0,ch*96),srcSize=IntSize(cached.image.width,96),
+                dstOffset=IntOffset(left,ch*mid.roundToInt()),dstSize=IntSize(w,mid.roundToInt()),
+                colorFilter=if(ch==0)tint else lower)
         }
         for(m in s.project.markers) {
             val color=runCatching { Color(android.graphics.Color.parseColor(m.color)) }.getOrDefault(cs.secondary)

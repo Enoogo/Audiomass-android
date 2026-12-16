@@ -24,7 +24,7 @@ fun ImportButton(s: Session, append: Boolean=false, done: ()->Unit) {
             uris.size==1 -> s.openAudio(uris.first(),append,done)
         }
     }
-    Button(onClick={ picker.launch(arrayOf("audio/*","video/*","application/octet-stream")) }, enabled=s.busy.isEmpty()) {
+    Button(onClick={ picker.launch(arrayOf("*/*")) }, enabled=s.busy.isEmpty()) {
         Text(if(append) tr("追加到轨尾") else if (s.project.tracks.isEmpty()) tr("打开音频") else tr("导入新轨"))
     }
 }

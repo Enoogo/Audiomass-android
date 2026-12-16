@@ -1,6 +1,6 @@
-# 1.1.0 原生库与重新构建
+# 1.3.0 原生库与重新构建
 
-Android 界面、会话、音轨模型和渲染引擎使用 Kotlin。仅 MP3 写入和人声降噪通过 JNI 调用两个固定版本的开源库。以下链接与 tools/prepare-native.ps1 一致。
+Android 界面、会话、音轨模型和渲染引擎使用 Kotlin。文件编解码和人声降噪使用 JNI。以下链接与 tools/prepare-native.ps1 一致。
 
 | 组件 | 来源与许可证 | 采用理由 | 替代方案 |
 | --- | --- | --- | --- |
@@ -13,7 +13,13 @@ LAME 主页为 [lame.sourceforge.io](https://lame.sourceforge.io/)。库版权�
 ## 构建步骤
 
 1. 使用 JDK 17、Gradle 8.13、Android SDK 35 和 Build Tools 35.0.0。通过 SDK Manager 安装 `ndk;28.2.13676358` 及 `cmake;3.22.1`。设置对应的 JAVA_HOME、ANDROID_HOME。
-2. 在版本目录用 PowerShell 运行 `./tools/prepare-native.ps1 -native D:/AndroidDevelopment/AudioMass-native`。该脚本用 Git 获取固定提交，仅检出编译和许可需要的目录。也可以使用 Release 随附的两个源码包，分别解压为该目录内的 lame 与 rnnoise 子目录，保留 COPYING。
+2. 在版本目录用 PowerShell 运行 `./tools/prepare-native.ps1 -native D:/AndroidDevelopment/AudioMass-native`。该脚本用 Git 获取固定提交，LAME 和 RNNoise 采用稀疏检出。也可以将 Release 的七个源码包解压到该目录，各子目录名为 lame、rnnoise、sndfile-current、ogg、vorbis、opus、flac。
 3. 如需替换 LAME，在该目录修改或放入兼容的 LAME 源文件，保留 include/lame.h 和 libmp3lame 目录。CMake 配置与 config.h 在 app/src/main/cpp 中。
 4. 运行 `gradle :audio-core:test assembleDebug -PaudioDeps=D:/AndroidDevelopment/AudioMass-native`。其他操作系统也可通过 audioDeps 指定自己的绝对路径。需要重新链接时可先执行 Gradle clean。
 5. 通过自己的签名安装自编译版本。若设备已有不同签名的应用，先导出工程备份，或改用不同的 applicationId。官方 APK 的私钥不参与源码分发。
+
+## 文件格式库
+
+[libsndfile](https://github.com/libsndfile/libsndfile/tree/9d22c2a71d06a2d23c6c2e1bf55a4b806368f25a) 以 LGPL-2.1-or-later 分发。独立的 libsndfile.so 动态链接到 JNI 层。允许为自身使用修改、替换库，并为调试这些修改进行逆向工程。替换 sndfile-current 中的兼容源文件后，使用上述步骤重新链接。Android 交叉编译配置见 app/src/main/cpp/formats.cmake，未修改上游源文件。
+
+libsndfile.so 内含 [libogg](https://github.com/xiph/ogg/tree/be05b13e98b048f0b5a0f5fa8ce514d56db5f822)、[Vorbis](https://github.com/xiph/vorbis/tree/0657aee69dec8508a0011f47f3b69d7538e9d262)、[Opus](https://github.com/xiph/opus/tree/22244de5a79bd1d6d623c32e72bf1954b56235be) 和 [libFLAC](https://github.com/xiph/flac/tree/1507800de4b70e21be71f38caa0d9079d0bc6e45)。各库的许可及声明随 APK 分发。导入优先探测文件头，其次使用系统解复用和解码组件。

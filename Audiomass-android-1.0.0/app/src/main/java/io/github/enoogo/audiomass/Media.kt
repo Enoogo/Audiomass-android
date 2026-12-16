@@ -14,56 +14,90 @@ import kotlin.math.*
 
 enum class Format(val extension: String,val mime: String) {
     WAV("wav","audio/wav"), FLAC("flac","audio/flac"), M4A("m4a","audio/mp4a-latm"),
-    MP3("mp3","audio/mpeg"), AMSS("amss","application/x-audiomass-session");
-    fun available()=this==WAV || this==AMSS || this==MP3 || runCatching {
+    MP3("mp3","audio/mpeg"), AIFF("aiff","audio/aiff"), OGG("ogg","audio/ogg"),
+    OPUS("opus","audio/ogg"), PCM("pcm","application/octet-stream"), CAF("caf","audio/x-caf"),
+    AU("au","audio/basic"), W64("w64","application/octet-stream"), AMSS("amss","application/x-audiomass-session");
+    fun available()=this!=M4A || runCatching {
         MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any {
             it.isEncoder && it.supportedTypes.contains(mime)
         }
     }.getOrDefault(false)
+    val rates get()=when(this) {
+        M4A,OPUS -> listOf(RATE)
+        MP3 -> listOf(32000,44100,RATE)
+        OGG -> listOf(8000,16000,22050,32000,44100,RATE)
+        else -> listOf(8000,11025,12000,16000,22050,24000,32000,44100,RATE,88200,96000,192000)
+    }
 }
 data class Spec(val format: Format=Format.WAV,val channels: Int=2,val bits: Int=16,val dither: Boolean=false,
-                val quality: Int=192,val compression: Int=5,val selection: Boolean=false)
+                val quality: Int=192,val compression: Int=5,val selection: Boolean=false,
+                val rate:Int=RATE,val vbr:Int=6,val bigEndian:Boolean=false) {
+    // libsndfile major format and subtype codes from sndfile.h
+    fun encoding():Int {
+        val sub=when(bits){16->2;24->3;32->6;else->error(tr("位深不支持"))}
+        return when(format) {
+            Format.WAV -> 0x010000 or sub
+            Format.AIFF -> 0x020000 or sub
+            Format.AU -> 0x030000 or sub
+            Format.PCM -> 0x040000 or sub or (if(bigEndian)0x20000000 else 0x10000000)
+            Format.W64 -> 0x0B0000 or sub
+            Format.FLAC -> 0x170000 or sub
+            Format.CAF -> 0x180000 or sub
+            Format.OGG -> 0x200060
+            Format.OPUS -> 0x200064
+            else -> error(format.name)
+        }
+    }
+}
 
-private fun encode(file: File,spec: Spec,mixer: Mixer,span: Span,progress: (Long)->Unit) {
+internal fun encode(file: File,spec: Spec,mixer: Mixer,span: Span,progress: (Long)->Unit) {
     val type=spec.format
     if(type==Format.MP3) return NativeAudio.mp3(file,spec,mixer,span,progress)
-    if(type==Format.WAV) {
+    if(type==Format.WAV && spec.rate==RATE && span.length*spec.channels*(spec.bits/8)<0xffffff00L) {
         file.outputStream().buffered().use { wav(it,mixer,span,spec.channels,spec.bits,spec.dither,progress) }
         return
     }
+    if(type!=Format.M4A) {
+        require(type!=Format.WAV || span.length.toDouble()*spec.rate/RATE*spec.channels*(spec.bits/8)<0xffffff00L) {
+            bilingual("超过 WAV 容量，请选择 W64","WAV size exceeded. Choose W64.")
+        }
+        return NativeAudio.writeSound(file,spec,mixer,span,progress)
+    }
     val fmt=MediaFormat.createAudioFormat(type.mime,RATE,spec.channels)
-    if (type==Format.FLAC) fmt.setInteger(MediaFormat.KEY_FLAC_COMPRESSION_LEVEL,spec.compression)
-    else fmt.setInteger(MediaFormat.KEY_BIT_RATE,spec.quality*1000)
-    if(type==Format.M4A) fmt.setInteger(MediaFormat.KEY_AAC_PROFILE,MediaCodecInfo.CodecProfileLevel.AACObjectLC)
+    fmt.setInteger(MediaFormat.KEY_BIT_RATE,spec.quality*1000)
+    fmt.setInteger(MediaFormat.KEY_AAC_PROFILE,MediaCodecInfo.CodecProfileLevel.AACObjectLC)
     val encoder=MediaCodec.createEncoderByType(type.mime)
     var muxer: MediaMuxer?=null
-    var output: BufferedOutputStream?=null
     try {
-        if(type==Format.M4A) muxer=MediaMuxer(file.path,MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-        else output=file.outputStream().buffered()
+        muxer=MediaMuxer(file.path,MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         encoder.configure(fmt,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE)
         encoder.start()
         val info=MediaCodec.BufferInfo()
         val x=FloatArray(BLOCK*2)
+        // AAC-LC consumes 1024-frame access units. Some encoders drop a partial
+        // input at EOS, so pad the tail and tell the muxer its actual duration.
+        val padded=(span.length+1023)/1024*1024
         var pos=0L
         var eof=false
         var trackId=-1
-        var header=false
+        var lastPts=-1L
         var packets=0
         var idle=0
         while (true) {
-            progress(pos)
+            progress(min(pos,span.length))
             check(idle++<1600) { tr("编码器超时") }
             if(!eof) {
                 val idx=encoder.dequeueInputBuffer(5000)
                 if(idx>=0) {
                     val b=encoder.getInputBuffer(idx)!!
                     b.clear()
-                    val n=minOf(BLOCK.toLong(),span.length-pos,b.capacity().toLong()/(2*spec.channels)).toInt()
-                    eof=pos==span.length
+                    val n=minOf(BLOCK.toLong(),padded-pos,b.capacity().toLong()/(2*spec.channels)).toInt()
+                    eof=pos==padded
                     if(!eof) {
                         check(n>0)
-                        mixer.render(span.start+pos,n,x)
+                        val real=min(n.toLong(),(span.length-pos).coerceAtLeast(0)).toInt()
+                        if(real>0)mixer.render(span.start+pos,real,x)
+                        if(real<n)x.fill(0f,real*2,n*2)
                         encodePcm(x,n,spec.channels,16,false,b)
                     }
                     encoder.queueInputBuffer(idx,0,n*2*spec.channels,pos*1000000/RATE,
@@ -73,15 +107,8 @@ private fun encode(file: File,spec: Spec,mixer: Mixer,span: Span,progress: (Long
             }
             val idx=encoder.dequeueOutputBuffer(info,5000)
             if(idx==MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                if(muxer!=null) {
-                    trackId=muxer.addTrack(encoder.outputFormat)
-                    muxer.start()
-                } else if(type==Format.FLAC && !header) {
-                    encoder.outputFormat.getByteBuffer("csd-0")?.let { b ->
-                        val bytes=ByteArray(b.remaining());b.get(bytes)
-                        if(bytes.size>=42 && String(bytes,0,4)=="fLaC") { output!!.write(bytes);header=true }
-                    }
-                }
+                trackId=muxer.addTrack(encoder.outputFormat)
+                muxer.start()
             } else if(idx>=0) {
                 idle=0
                 try {
@@ -89,33 +116,35 @@ private fun encode(file: File,spec: Spec,mixer: Mixer,span: Span,progress: (Long
                     if(info.size>0) {
                         val buf=encoder.getOutputBuffer(idx)!!
                         buf.limit(info.offset+info.size);buf.position(info.offset)
-                        if(muxer!=null) {
-                            if(!conf) muxer.writeSampleData(trackId,buf,info)
-                        } else if(!conf || (type==Format.FLAC && !header)) {
-                            val bytes=ByteArray(info.size);buf.get(bytes)
-                            if(type==Format.FLAC && !header) {
-                                require(bytes.size>=4 && String(bytes,0,4)=="fLaC") { tr("设备未提供 FLAC 流头") }
-                                header=true
-                            }
-                            output!!.write(bytes)
+                        if(!conf) {
+                            muxer.writeSampleData(trackId,buf,info)
+                            lastPts=info.presentationTimeUs
+                            packets++
                         }
-                        if(!conf) packets++
                     }
                 } finally { encoder.releaseOutputBuffer(idx,false) }
                 if(info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM!=0) break
             }
         }
         require(packets>0) { tr("编码器未生成音频") }
-        muxer?.stop()
+        // Set the final AAC sample duration instead of deriving it from the previous packet.
+        val endUs=span.length*1_000_000/RATE
+        if(endUs>lastPts) {
+            info.set(0,0,endUs,MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+            muxer.writeSampleData(trackId,ByteBuffer.allocateDirect(1),info)
+        }
+        muxer.stop()
     } finally {
         encoder.release()
         muxer?.release()
-        output?.close()
     }
 }
 
-fun Session.export(uri: Uri,spec: Spec) = task(tr("准备导出")) {
-    val p=project.copy(view=ViewState(index,selected,cursor,range?.start ?: cursor,
+fun Session.export(uri: Uri,spec: Spec,inputUri:Uri?=null,recordedTake:Source?=null) = task(tr("准备导出")) {
+    require(inputUri==null || inputUri!=uri)
+    val converted=inputUri?.let {engine.decode(it)}
+    val isolated=converted ?: recordedTake
+    val p=if(isolated!=null) Project(listOf(Track("",listOf(Clip(1,isolated))))) else project.copy(view=ViewState(index,selected,cursor,range?.start ?: cursor,
         (timelineDp/seconds(visible)).toFloat(),laneHeight.toFloat()))
     val span=if(spec.selection)range!! else Span(0,p.duration)
     withContext(Dispatchers.IO) {
@@ -146,7 +175,13 @@ fun Session.export(uri: Uri,spec: Spec) = task(tr("准备导出")) {
                     }
                 }
             } ?: error(tr("无法写入所选位置"))
-        } finally { temp.delete() }
+        } finally {
+            temp.delete()
+            if(converted!=null) {
+                File(dir,converted.id+".pcm").delete()
+                File(dir,converted.id+".peaks").delete()
+            }
+        }
     }
     sharedFile=uri
     shareMime=if(spec.format==Format.M4A)"audio/mp4" else spec.format.mime
@@ -158,6 +193,11 @@ fun Session.record() {
     if(busy.isNotEmpty() || recording) return
     val armed=project.tracks.indexOfFirst { it.armed }
     val start=cursor
+    recordPaused=false
+    recordRoute=""
+    val channels=if(recordStereo)2 else 1
+    val mask=if(recordStereo)AudioFormat.CHANNEL_IN_STEREO else AudioFormat.CHANNEL_IN_MONO
+    val gain=recordGain
     recording=true
     inputPeak=0f
     recordingWave=FloatArray(120)
@@ -168,29 +208,48 @@ fun Session.record() {
                 var mic: AudioRecord?=null
                 try {
                     for(rate in listOf(RATE,44100)) {
-                        val n=AudioRecord.getMinBufferSize(rate,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT)
+                        val n=AudioRecord.getMinBufferSize(rate,mask,AudioFormat.ENCODING_PCM_16BIT)
                         if(n<=0) continue
                         val r=runCatching {
-                            AudioRecord(MediaRecorder.AudioSource.MIC,rate,AudioFormat.CHANNEL_IN_MONO,
+                            AudioRecord(MediaRecorder.AudioSource.MIC,rate,mask,
                                 AudioFormat.ENCODING_PCM_16BIT,max(n*2,8192))
                         }.getOrNull() ?: continue
                         if(r.state==AudioRecord.STATE_INITIALIZED) { mic=r;break }
                         r.release()
                     }
                     val input=mic ?: error(tr("麦克风不可用"))
+                    val device=if(recordDevice==0)null else app.getSystemService(AudioManager::class.java)
+                        .getDevices(AudioManager.GET_DEVICES_INPUTS).firstOrNull {it.id==recordDevice}
+                        ?: error(bilingual("输入设备已断开","Input disconnected"))
+                    if(device!=null) check(input.setPreferredDevice(device)){tr("麦克风不可用")}
                     StoreWriter(dir).use { out ->
                         val conversion=Resampler(input.sampleRate,out::append)
                         val block=ShortArray(1024)
                         input.startRecording()
                         check(input.recordingState==AudioRecord.RECORDSTATE_RECORDING) { tr("无法开始录音") }
                         val wave=FloatArray(120)
+                        var reads=0
                         var tick=0
                         var peak=0f
                         while(recording) {
                             ensureActive()
                             val n=input.read(block,0,block.size)
                             check(n>0) { tr("录音已中断") }
-                            for(i in 0 until n) { val v=block[i]/32768f; conversion.push(v,v);peak=max(peak,abs(v)) }
+                            if(reads++%16==0) {
+                                val route=input.routedDevice
+                                check(device==null || route?.id==device.id) {
+                                    bilingual("系统未使用指定的麦克风","The selected input is unavailable")
+                                }
+                                val label="${route?.productName ?: ""} · ${input.sampleRate} Hz · $channels ch"
+                                launch(Dispatchers.Main){recordRoute=label}
+                            }
+                            if(recordPaused)continue
+                            for(i in 0..n-channels step channels) {
+                                val l=block[i]*gain/32768f
+                                val r=block[i+channels-1]*gain/32768f
+                                conversion.push(l,r)
+                                peak=maxOf(peak,abs(l),abs(r))
+                            }
                             if(++tick%3==0) {
                                 val count=out.count
                                 wave.copyInto(wave,0,1,wave.size)
@@ -205,6 +264,13 @@ fun Session.record() {
                         input.stop();conversion.finish();out.commit()
                     }
                 } finally { mic?.release() }
+            }
+            if(independent) {
+                val label=bilingual("独立录音","Recording")
+                writeDraft(label,Project(listOf(Track(label,listOf(Clip(id(),result))))))
+                take=result
+                commandSheet="导出"
+                return@task
             }
             val item=Clip(id(),result,start)
             if(armed<0) {

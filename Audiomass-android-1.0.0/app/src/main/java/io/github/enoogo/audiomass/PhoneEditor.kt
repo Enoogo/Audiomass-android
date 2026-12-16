@@ -3,9 +3,6 @@ package io.github.enoogo.audiomass
 import audio.tr
 import audio.bilingual
 
-import android.Manifest
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -39,13 +36,10 @@ fun Session.moveTo(i:Int,at:Long) {
 @Composable
 fun PhoneEditor(s:Session,multi:Boolean) {
     var mode by remember { mutableStateOf("选区") }
-    val mic=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        if(it)s.record() else s.status=tr("需要麦克风权限才能录音")
-    }
     val t=s.track
     val cs=MaterialTheme.colorScheme
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val short=maxHeight<400.dp
+        val short=s.compact || maxHeight<400.dp
         SideEffect {s.timelineDp=maxWidth.value.coerceAtLeast(1f)}
         Column(Modifier.fillMaxSize()) {
             if(t==null) {
@@ -121,7 +115,7 @@ fun PhoneEditor(s:Session,multi:Boolean) {
                 Button(s::toggle,enabled=s.project.duration>0,contentPadding=PaddingValues(horizontal=16.dp)) {Text(if(s.playing)tr("暂停") else tr("播放"))}
                 LaneButton("+5s",false) {s.seek(s.cursor+5*RATE)}
                 LaneButton(tr("循环"),s.loop) {s.pause();s.loop=!s.loop}
-                TextButton({mic.launch(Manifest.permission.RECORD_AUDIO)},Modifier.width(48.dp).semantics {contentDescription=tr("录音")},contentPadding=PaddingValues(0.dp)) {Text(bilingual("录音","Rec"),color=cs.error)}
+                TextButton({s.commandSheet="录音"},Modifier.width(48.dp).semantics {contentDescription=tr("录音")},contentPadding=PaddingValues(0.dp)) {Text(bilingual("录音","Rec"),color=cs.error)}
             }
             MediaTools(s,false)
         }
@@ -190,6 +184,7 @@ fun StudioPanels(s:Session) {
     val sheet=s.commandSheet
     val close={s.commandSheet=""}
     when(sheet) {
+        "采样点" -> SampleEditor(s,close)
         "时间" -> SelectionDialog(s,close)
         "效果" -> EffectsSheet(s,close)
         "分析" -> AnalysisSheet(s,close)
@@ -203,7 +198,7 @@ fun StudioPanels(s:Session) {
                 OutlinedTextField(name,{name=it.take(65)},label={Text(tr("片段名称"))},singleLine=true,
                     trailingIcon={TextButton({ s.guard { s.editClip { it.copy(name=name) } } }) {Text(tr("改名"))}})
             }
-            Choices(listOf("分割","剪切","复制","粘贴","删除","保留选区","插入静音","复制片段","移到指针","交叉淡化","标记","过零点","时间","全选片段","取消选区","选择可见区域","打开片段","淡入","淡出")) { cmd ->
+            Choices(listOf("分割","剪切","复制","粘贴","删除","保留选区","插入静音","复制片段","移到指针","交叉淡化","标记","过零点","时间","采样点","全选片段","取消选区","选择可见区域","打开片段","淡入","淡出")) { cmd ->
                 close()
                 when(cmd) {
                     "选择可见区域" -> if(s.project.duration>0) {
@@ -216,6 +211,7 @@ fun StudioPanels(s:Session) {
                         s.singleClip=true;s.openEditor=true
                     } ?: run {s.status=tr("请先选择片段")}
                     "淡入","淡出" -> s.applyFx(if(cmd=="淡入")Effect.IN else Effect.OUT,0f,false)
+                    "采样点" -> if(s.clip!=null) { s.pause();s.commandSheet=cmd } else s.status=tr("请先选择片段")
                     "标记","时间" -> s.commandSheet=cmd
                     "过零点" -> s.snapZero()
                     "全选片段" -> s.clip?.let {s.pause();s.range=Span(it.start,it.end);s.cursor=it.start}
@@ -256,6 +252,8 @@ fun StudioPanels(s:Session) {
                     else -> s.commandSheet=item
                 }
             }
+            ToggleRow(bilingual("紧凑视图","Compact view"),s.compact){s.compact=it}
+            ToggleRow(bilingual("上左下右分色","L above, R below"),s.stereoColors){s.stereoColors=it}
             ToggleRow(tr("跟随播放指针"),s.follow){s.follow=it}
             ToggleRow(tr("显示时间标尺"),s.rulers){s.rulers=it}
             ToggleRow(tr("波形分隔线"),s.separators){s.separators=it}

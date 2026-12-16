@@ -10,18 +10,21 @@ android {
         path = file("src/main/cpp/CMakeLists.txt")
         version = "3.22.1"
     }
+    if (providers.gradleProperty("testRelease").isPresent) testBuildType = "release"
     namespace = "io.github.enoogo.audiomass"
     compileSdk = 35
     defaultConfig {
         applicationId = "io.github.enoogo.audiomass"
+        testInstrumentationRunner = "io.github.enoogo.audiomass.CodecCheck"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.3.0"
         externalNativeBuild.cmake {
             arguments += "-DAUDIO_DEPS=" + depsRoot.invariantSeparatorsPath
         }
     }
+    providers.gradleProperty("fixtureDir").orNull?.let { sourceSets["androidTest"].assets.srcDir(it) }
     buildFeatures { compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -40,6 +43,7 @@ android {
 }
 kotlin { jvmToolchain(17) }
 dependencies {
+    androidTestImplementation("androidx.collection:collection:1.4.4")
     implementation(project(":audio-core"))
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.compose.runtime:runtime")
@@ -56,6 +60,12 @@ dependencies {
 val notices = tasks.register<Copy>("copyNotices") {
     from(depsRoot.resolve("lame/COPYING")) { rename { "LAME-LGPL.txt" } }
     from(depsRoot.resolve("rnnoise/COPYING")) { rename { "RNNoise-BSD.txt" } }
+    for (lib in listOf("libsndfile", "ogg", "opus", "vorbis", "flac")) {
+        val license = if (lib == "flac") "COPYING.Xiph" else "COPYING"
+        val dir = if (lib == "libsndfile") "sndfile-current" else lib
+        from(depsRoot.resolve("$dir/$license")) { rename { "$lib.txt" } }
+    }
+    from(depsRoot.resolve("sndfile-current/src/GSM610/COPYRIGHT")) { rename { "gsm.txt" } }
     from(rootDir) { include("LICENSE", "THIRD_PARTY_NOTICES.md", "NOTICE.md") }
     into(layout.buildDirectory.dir("generated/notices"))
 }
@@ -65,5 +75,5 @@ tasks.register<Copy>("deliverApk") {
     dependsOn("assembleRelease")
     from(layout.buildDirectory.dir("outputs/apk/release")) { include("app-release.apk") }
     into(providers.gradleProperty("deliveryDir").orElse(rootProject.layout.projectDirectory.dir("delivery").asFile.path))
-    rename { "AudioMass-Android-1.2.0.apk" }
+    rename { "AudioMass-Android-1.3.0.apk" }
 }

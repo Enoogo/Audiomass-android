@@ -162,8 +162,12 @@ fun Studio(s: Session) {
                                 androidx.compose.ui.geometry.Offset(i*step,size.height/2+h),step*.8f)
                         }
                     }
+                    Text(s.recordRoute,style=MaterialTheme.typography.bodySmall)
+                    TextButton({s.recordPaused=!s.recordPaused}) {
+                        Text(if(s.recordPaused)bilingual("继续录音","Resume") else tr("暂停"))
+                    }
                     Text(tr("麦克风电平"))
-                    LinearProgressIndicator(progress={s.inputPeak},modifier=Modifier.fillMaxWidth(),
+                    LinearProgressIndicator(progress={if(s.recordPaused)0f else s.inputPeak.coerceIn(0f,1f)},modifier=Modifier.fillMaxWidth(),
                         color=if(s.inputPeak>.98f)MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
                 } else LinearProgressIndicator(Modifier.fillMaxWidth())
             } },
@@ -231,7 +235,7 @@ private fun PageIcon(index: Int) {
 private fun Notices(close: () -> Unit) {
     val context = LocalContext.current
     val info = remember {
-        listOf("LICENSE", "THIRD_PARTY_NOTICES.md", "NOTICE.md", "LAME-LGPL.txt", "RNNoise-BSD.txt").joinToString("\n\n") {
+        listOf("LICENSE", "THIRD_PARTY_NOTICES.md", "NOTICE.md", "LAME-LGPL.txt", "RNNoise-BSD.txt", "libsndfile.txt", "ogg.txt", "opus.txt", "vorbis.txt", "flac.txt", "gsm.txt").joinToString("\n\n") {
             runCatching { context.assets.open(it).bufferedReader().use { reader -> reader.readText() } }.getOrDefault("")
         }
     }

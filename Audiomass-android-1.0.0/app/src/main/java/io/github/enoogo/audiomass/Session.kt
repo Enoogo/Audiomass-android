@@ -67,6 +67,17 @@ class Session(val app: Application) : AndroidViewModel(app) {
     var report by mutableStateOf<Report?>(null)
     var tagEdit by mutableStateOf<TagEdit?>(null)
     var pendingExport=Spec()
+    var browserTree by mutableStateOf<Uri?>(null)
+    var conversion by mutableStateOf<Uri?>(null)
+    var independent=false
+    var take by mutableStateOf<Source?>(null)
+    var recordDevice by mutableIntStateOf(0)
+    var recordStereo by mutableStateOf(false)
+    var recordGain by mutableFloatStateOf(1f)
+    var recordPaused by mutableStateOf(false)
+    var recordRoute by mutableStateOf("")
+    var compact by mutableStateOf(false)
+    var stereoColors by mutableStateOf(true)
     var levels by mutableStateOf(floatArrayOf(0f,0f))
     fun grid(frame:Long):Long {
         if(!snap)return frame

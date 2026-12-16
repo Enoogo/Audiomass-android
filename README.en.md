@@ -1,10 +1,18 @@
 # AudioMass for Android
 
-[Download the 1.2.0 APK](https://github.com/Enoogo/Audiomass-android/releases/download/v1.2.0/AudioMass-Android-1.2.0.apk) · [Release notes](https://github.com/Enoogo/Audiomass-android/releases/tag/v1.2.0) · [简体中文](README.md)
+[Download the 1.3.0 APK](https://github.com/Enoogo/Audiomass-android/releases/download/v1.3.0/AudioMass-Android-1.3.0.apk) · [Release notes](https://github.com/Enoogo/Audiomass-android/releases/tag/v1.3.0) · [简体中文](README.md)
 
 Record, edit, and mix audio on Android 8.0 or later. AudioMass runs locally on your phone. You can import a file from the web by pasting a direct HTTPS link.
 
 **Choose your language** from the menu in the upper-right corner. System default uses Simplified Chinese on devices set to Chinese and English elsewhere. Switching languages preserves your project, selection, and playhead position.
+
+## New in 1.3.0
+
+- Browse and preview a folder, convert one file without changing your project, or import raw PCM with explicit sample format and byte order.
+- Record independently from Projects. Stopping saves a separate draft and opens Export. In the editor you can record to a track, pause capture, adjust input gain and select a microphone exposed by Android, including compatible USB devices.
+- Open **Edit → Sample editor** to change a single stereo frame by index. The timeline uses 48,000 frames per second. Editing one frame creates a copy of the clip.
+- Under **More → Live spectrum**, freeze the display, isolate a channel, or switch to the oscilloscope or vectorscope. Under **More**, enable compact mode or show left and right peaks in separate colors.
+- Try chorus, ping-pong delay, DC blocking, the stereo matrix, band-pass and notch filters, and adjustable grain length.
 
 ## Make your first edit
 
@@ -25,7 +33,7 @@ Under **More**, choose **Analyze** for loudness, peaks, and an estimated tempo. 
 
 - **Save draft** keeps an editable copy on this device. Save before leaving the app. Uninstalling the app or clearing its data removes local drafts.
 - **Export → AMSS** saves the multitrack project and its source audio. Keep your original files, especially if you also use the web editor. Some project settings and audio formats can change during conversion.
-- **Export → WAV or MP3** renders a mix for listening or sharing. FLAC and M4A appear on supported devices. Enable **Export selection only** to render just the selected range.
+- **Export → WAV or MP3** renders a mix for listening or sharing. FLAC, AIFF, Ogg Vorbis, Opus, raw PCM, AU, CAF and W64 are built in. M4A requires a device encoder. Sample rate choices depend on the format. Enable **Export selection only** to render just the selected range.
 - **ID3 tags** lets you edit MP3 metadata and cover art, then save a separate copy.
 
 Working copies use 48 kHz stereo floating-point audio. Allow about 1.29 GiB per hour of source material, plus room for edits and exports. Deleting a draft may leave shared audio files on the device.
@@ -42,4 +50,4 @@ gradle :audio-core:test assembleDebug
 
 The project folder retains its original name. To use a custom native source directory, pass it to the script with `-native` and to Gradle with `-PaudioDeps=`. See the [native build notes](Audiomass-android-1.0.0/docs/native.md).
 
-Based on [AudioMass](https://github.com/pkalogiros/audiomass) by Pantelis Kalogiros. See the [MIT license](Audiomass-android-1.0.0/LICENSE), [upstream notices](Audiomass-android-1.0.0/THIRD_PARTY_NOTICES.md), and [Android notices](Audiomass-android-1.0.0/NOTICE.md). The release includes source packages for LAME and RNNoise.
+Based on [AudioMass](https://github.com/pkalogiros/audiomass) by Pantelis Kalogiros. See the [MIT license](Audiomass-android-1.0.0/LICENSE), [upstream notices](Audiomass-android-1.0.0/THIRD_PARTY_NOTICES.md), and [Android notices](Audiomass-android-1.0.0/NOTICE.md). The release includes source archives for LAME, RNNoise, libsndfile, libogg, Vorbis, Opus and FLAC.

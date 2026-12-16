@@ -5,12 +5,12 @@
 #include <rnnoise.h>
 
 #define FN(n) Java_io_github_enoogo_audiomass_NativeAudio_##n
-JNIEXPORT jlong JNICALL FN(openEncoder)(JNIEnv *env, jobject self, jint channels, jint kbps) {
+JNIEXPORT jlong JNICALL FN(openEncoder)(JNIEnv *env, jobject self, jint channels, jint kbps, jint rate) {
     lame_t p = lame_init();
     if (!p) return 0;
     lame_set_write_id3tag_automatic(p,0);
     if (lame_set_num_channels(p, channels) < 0 || lame_set_in_samplerate(p,48000) < 0 ||
-        lame_set_out_samplerate(p,48000) < 0 || lame_set_brate(p,kbps) < 0 ||
+        lame_set_out_samplerate(p,rate) < 0 || lame_set_brate(p,kbps) < 0 ||
         lame_set_mode(p, channels == 1 ? MONO : JOINT_STEREO) < 0 ||
         lame_set_bWriteVbrTag(p,1) < 0 || lame_set_quality(p,2) < 0 || lame_init_params(p) < 0) {
         lame_close(p);
@@ -58,4 +58,67 @@ JNIEXPORT void JNICALL FN(denoise)(JNIEnv *env,jobject self,jlong p,jfloatArray 
 }
 JNIEXPORT void JNICALL FN(closeDenoiser)(JNIEnv *env,jobject self,jlong p) {
     if (p) rnnoise_destroy((DenoiseState*)(intptr_t)p);
+}
+
+#include <sndfile.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+typedef struct {
+    SNDFILE *file;
+    SF_INFO info;
+} Stream;
+
+JNIEXPORT jlong JNICALL FN(openSound)(JNIEnv *env, jobject self, jint fd, jboolean write,
+        jintArray params, jdouble quality) {
+    if ((*env)->GetArrayLength(env, params) != 3 || lseek(fd, 0, SEEK_SET) < 0) return 0;
+    Stream *s = calloc(1, sizeof(Stream));
+    if (!s) return 0;
+    jint meta[3];
+    (*env)->GetIntArrayRegion(env, params, 0, 3, meta);
+    s->info.samplerate = meta[0];
+    s->info.channels = meta[1];
+    s->info.format = meta[2];
+    s->file = sf_open_fd(fd, write ? SFM_WRITE : SFM_READ, &s->info, SF_FALSE);
+    if (!s->file || s->info.channels < 1 || s->info.channels > 2) {
+        if (s->file) sf_close(s->file);
+        free(s);
+        return 0;
+    }
+    if (write) {
+        sf_command(s->file, SFC_SET_CLIPPING, NULL, SF_TRUE);
+        int kind = s->info.format & SF_FORMAT_TYPEMASK;
+        if (kind == SF_FORMAT_OGG || kind == SF_FORMAT_FLAC)
+            sf_command(s->file, kind == SF_FORMAT_OGG ? SFC_SET_VBR_ENCODING_QUALITY :
+                       SFC_SET_COMPRESSION_LEVEL, &quality, sizeof(quality));
+    }
+    meta[0] = s->info.samplerate;
+    meta[1] = s->info.channels;
+    meta[2] = s->info.format;
+    (*env)->SetIntArrayRegion(env, params, 0, 3, meta);
+    return (jlong)(intptr_t)s;
+}
+
+JNIEXPORT jint JNICALL FN(transfer)(JNIEnv *env, jobject self, jlong ptr,
+        jfloatArray pcm, jint count, jboolean write) {
+    Stream *s = (Stream *)(intptr_t)ptr;
+    if (!s || count < 1 || count > 2048 || (*env)->GetArrayLength(env, pcm) < count*2) return -1;
+    float buf[4096];
+    if (write) {
+        (*env)->GetFloatArrayRegion(env, pcm, 0, count*2, buf);
+        if (s->info.channels == 1)
+            for (int i=0; i<count; i++) buf[i] = .5f*(buf[i*2]+buf[i*2+1]);
+        return sf_writef_float(s->file, buf, count);
+    }
+    int n = (int)sf_readf_float(s->file, buf, count);
+    if (n < 0 || n > count || sf_error(s->file)) return -1;
+    (*env)->SetFloatArrayRegion(env, pcm, 0, n*s->info.channels, buf);
+    return n;
+}
+
+JNIEXPORT jint JNICALL FN(closeSound)(JNIEnv *env, jobject self, jlong ptr) {
+    Stream *s = (Stream *)(intptr_t)ptr;
+    int result = sf_close(s->file);
+    free(s);
+    return result;
 }

@@ -19,9 +19,9 @@ import kotlin.math.*
 
 private val groups get()=listOf(
     tr("音量和动态") to listOf(Effect.GAIN,Effect.IN,Effect.OUT,Effect.AUTOMATE,Effect.COMPRESS,Effect.LIMIT,Effect.NORMAL,Effect.RMS,Effect.LUFS),
-    tr("修复与降噪") to listOf(Effect.VOICE,Effect.DECLICK,Effect.REPAIR,Effect.NOTCH,Effect.GATE,Effect.SILENCE,Effect.TRIM),
-    tr("均衡和空间") to listOf(Effect.PARAMETRIC,Effect.GRAPHIC,Effect.LOW,Effect.HIGH,Effect.DELAY,Effect.REVERB,Effect.DRIVE),
-    tr("时间与声道") to listOf(Effect.STRETCH,Effect.SPEED,Effect.LOOP,Effect.REVERSE,Effect.INVERT,Effect.MONO,Effect.SWAP,Effect.LEFT,Effect.RIGHT)
+    tr("修复与降噪") to listOf(Effect.VOICE,Effect.DC,Effect.DECLICK,Effect.REPAIR,Effect.NOTCH,Effect.GATE,Effect.SILENCE,Effect.TRIM),
+    tr("均衡和空间") to listOf(Effect.PARAMETRIC,Effect.GRAPHIC,Effect.LOW,Effect.HIGH,Effect.CHORUS,Effect.DELAY,Effect.PINGPONG,Effect.REVERB,Effect.DRIVE),
+    tr("时间与声道") to listOf(Effect.STRETCH,Effect.SPEED,Effect.LOOP,Effect.REVERSE,Effect.INVERT,Effect.MATRIX,Effect.MONO,Effect.SWAP,Effect.LEFT,Effect.RIGHT)
 )
 @Composable
 fun EffectsSheet(s:Session,close:()->Unit) {
@@ -44,7 +44,7 @@ fun EffectsSheet(s:Session,close:()->Unit) {
     var selected by remember(fx){mutableIntStateOf(0)}
     var extra by remember(fx){mutableFloatStateOf(if(fx==Effect.LUFS)-1f else 0f)}
     var repeats by remember(fx){mutableIntStateOf(1)}
-    var knobs by remember(fx){mutableStateOf(Knobs())}
+    var knobs by remember(fx){mutableStateOf(if(fx==Effect.MATRIX)Knobs(points=listOf(1f,0f,0f,1f)) else Knobs())}
     val settings=FxSettings(if(fx==Effect.GRAPHIC && count==10) bands.filterIndexed {i,_->i%2==0}.map {it.copy(q=1.4f)} else bands,
         extra,extra,repeats,knobs=knobs)
     ToolSheet(fx.title,{pick=null}) {
@@ -57,7 +57,7 @@ fun EffectsSheet(s:Session,close:()->Unit) {
         if(fx.min<fx.max) {
             val label=when(fx) {
                 Effect.COMPRESS -> bilingual("阈值","Threshold")
-                Effect.DELAY -> bilingual("延迟时间","Delay time")
+                Effect.DELAY,Effect.PINGPONG -> bilingual("延迟时间","Delay time")
                 Effect.REVERB -> bilingual("湿声","Wet mix")
                 Effect.SPEED -> bilingual("起止速度","Start and end speed")
                 else -> ""
@@ -73,7 +73,21 @@ fun EffectsSheet(s:Session,close:()->Unit) {
                 Adjust(bilingual("启动 ms","Attack (ms)"),knobs.attack,.1f..200f){knobs=knobs.copy(attack=it)}
                 Adjust(bilingual("释放 ms","Release (ms)"),knobs.release,5f..1000f){knobs=knobs.copy(release=it)}
             }
-            Effect.DELAY -> {
+            Effect.MATRIX -> {
+                Text(bilingual("输入 → 输出 · 负值反转极性","Input → output · negative values invert polarity"))
+                listOf("L → L","R → L","L → R","R → R").forEachIndexed {i,label ->
+                    Adjust(label,knobs.points[i],-2f..2f){v->
+                        knobs=knobs.copy(points=knobs.points.toMutableList().apply {set(i,v)})
+                    }
+                }
+                Tools {
+                    TextButton({knobs=knobs.copy(points=listOf(1f,0f,0f,1f))}){Text(bilingual("复位","Reset"))}
+                    TextButton({knobs=knobs.copy(points=listOf(.5f,.5f,.5f,-.5f))}){Text("Mid / Side")}
+                    TextButton({knobs=knobs.copy(points=listOf(.5f,-.5f,-.5f,.5f))}){Text(bilingual("消除中央","Cancel center"))}
+                }
+            }
+            Effect.CHORUS -> Adjust(bilingual("湿声 %","Wet mix %"),knobs.wet*100,0f..100f){knobs=knobs.copy(wet=it/100)}
+            Effect.DELAY,Effect.PINGPONG -> {
                 Adjust(bilingual("反馈 %","Feedback %"),knobs.feedback*100,0f..95f){knobs=knobs.copy(feedback=it/100)}
                 Adjust(bilingual("湿声 %","Wet mix %"),knobs.wet*100,0f..100f){knobs=knobs.copy(wet=it/100)}
             }
@@ -125,7 +139,7 @@ fun EffectsSheet(s:Session,close:()->Unit) {
                     if(bands.size>1)TextButton({bands=bands.filterIndexed {i,_->i!=selected}; selected=0}) {Text(tr("移除"))}
                 }
                 Tools {
-                    listOf(tr("峰值"),tr("低通"),tr("高通")).forEachIndexed { i,n ->
+                    listOf(tr("峰值"),tr("低通"),tr("高通"),bilingual("带通","Band-pass"),bilingual("带阻","Notch")).forEachIndexed { i,n ->
                         FilterChip(b.type==i,{change(b.copy(type=i))},{Text(n)})
                     }
                 }
@@ -135,7 +149,12 @@ fun EffectsSheet(s:Session,close:()->Unit) {
                 Adjust("Q",b.q,.2f..12f){change(b.copy(q=it))}
             }
             Effect.VOICE -> Text(tr("RNNoise 逐声道处理，适用于含环境噪声的语音。"))
-            Effect.STRETCH -> Text(tr("1.5 倍会缩短时长，并尽量保留原始音高。"))
+            Effect.STRETCH -> {
+                Text(tr("1.5 倍会缩短时长，并尽量保留原始音高。"))
+                Adjust(bilingual("颗粒 ms","Grain ms"),knobs.points.firstOrNull() ?: 40f,5f..40f) {
+                    knobs=knobs.copy(points=listOf(it))
+                }
+            }
             Effect.SILENCE -> Text(tr("移除持续至少 0.2 秒且低于阈值的静音。"))
             else -> Unit
         }

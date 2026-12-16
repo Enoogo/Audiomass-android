@@ -3,7 +3,11 @@ MP3 encoding uses the unmodified LAME library, distributed as a separate shared 
 https://lame.sourceforge.io/ • https://github.com/lameproject/lame/tree/1f5cc9487284d5950343aa5d4f70de433468070a
 Speech denoising uses RNNoise v0.1.1 (BSD-3-Clause).
 https://github.com/xiph/rnnoise/tree/6cbfd53eb348a8d394e0757b4025c6ded34eb2b6
-Both license texts follow the Apache license in the in-app notices. Source and relinking instructions are in the repository.
+Audio import and export use libsndfile (LGPL-2.1-or-later, Erik de Castro Lopo and contributors), distributed as a separate shared object. Its source includes ALAC (Copyright 2011 Apple Inc. and 2012–2015 Erik de Castro Lopo, Apache-2.0) and GSM 06.10 (see gsm.txt).
+https://github.com/libsndfile/libsndfile/tree/9d22c2a71d06a2d23c6c2e1bf55a4b806368f25a
+The shared object includes libogg, libvorbis, Opus and libFLAC from Xiph.Org and contributors. See the individual notices below.
+https://github.com/xiph/ogg • https://github.com/xiph/vorbis • https://github.com/xiph/opus • https://github.com/xiph/flac
+Library license texts follow the Apache license in the in-app notices. Source and relinking instructions are in the repository.
 AndroidX / Jetpack Compose / Material 3 / Navigation / Lifecycle / Activity / Core KTX
 Copyright The Android Open Source Project
 Kotlin / Kotlin standard library / kotlinx.coroutines

@@ -21,6 +21,8 @@ class Filter(private val b0:Double,private val b1:Double,private val b2:Double,
             val d=if(kind==0)1+a/gain else 1+a
             return when(kind) {
                 1 -> Filter((1-c)/2/d,(1-c)/d,(1-c)/2/d,-2*c/d,(1-a)/d)
+                3 -> Filter(a/d,0.0,-a/d,-2*c/d,(1-a)/d)
+                4 -> Filter(1/d,-2*c/d,1/d,-2*c/d,(1-a)/d)
                 2 -> Filter((1+c)/2/d,-(1+c)/d,(1+c)/2/d,-2*c/d,(1-a)/d)
                 else -> Filter((1+a*gain)/d,-2*c/d,(1-a*gain)/d,-2*c/d,(1-a/gain)/d)
             }
@@ -92,13 +94,13 @@ class Loudness {
     }
 }
 
-fun bands(x:FloatArray,n:Int):List<Float> {
+fun bands(x:FloatArray,n:Int,linear:Boolean=false,channel:Int=-1):List<Float> {
     val size=2048
     val real=DoubleArray(size)
     val imag=DoubleArray(size)
     for(i in 0 until min(n,size)) {
         val j=Integer.reverse(i) ushr 21
-        real[j]=(x[i*2]+x[i*2+1])*.25*(1-cos(2*PI*i/size))
+        real[j]=(if(channel in 0..1) x[i*2+channel]*2 else x[i*2]+x[i*2+1])*.25*(1-cos(2*PI*i/size))
     }
     var len=2
     while(len<=size) {
@@ -116,8 +118,8 @@ fun bands(x:FloatArray,n:Int):List<Float> {
         len*=2
     }
     return List(64) { i ->
-        val a=2.0.pow(i/6.4).toInt()
-        val b=max(a+1,2.0.pow((i+1)/6.4).toInt())
+        val a=if(linear)i*16 else 2.0.pow(i/6.4).toInt()
+        val b=if(linear)a+16 else max(a+1,2.0.pow((i+1)/6.4).toInt())
         (a until b).maxOf { hypot(real[it],imag[it])*4/size }.toFloat()
     }
 }
@@ -171,4 +173,15 @@ fun analyze(mix:Mixer,span:Span,cancel:()->Unit):Report {
     }
     return levels.finish().copy(spectrum=sum.map { sqrt(it/results.size).toFloat() },
         spectrogram=results,bpm=tempo.bpm())
+}
+
+fun correlation(stereo:FloatArray):Double? {
+    var ll=0.0;var rr=0.0;var lr=0.0
+    for(i in stereo.indices step 2) {
+        val l=stereo[i].toDouble()
+        val r=stereo[i+1].toDouble()
+        ll+=l*l;rr+=r*r;lr+=l*r
+    }
+    if(ll*rr<1e-24)return null
+    return (lr/sqrt(ll*rr)).coerceIn(-1.0,1.0)
 }

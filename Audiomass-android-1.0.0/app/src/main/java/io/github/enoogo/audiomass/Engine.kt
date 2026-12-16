@@ -20,6 +20,11 @@ interface AudioEngine {
 class AndroidEngine(private val context: Context, private val directory: File,private val analyzer:SpectrumFeed,
                     private val meter:(FloatArray,FloatArray)->Unit) : AudioEngine {
     override suspend fun decode(uri: Uri): Source = withContext(Dispatchers.IO) {
+        // Prefer full resolution PCM and lossless decoders. MP3/AAC and video go to Android.
+        val job=coroutineContext.job
+        runCatching { context.contentResolver.openFileDescriptor(uri,"r") }.getOrNull()?.use { fd ->
+            NativeAudio.readSound(fd.fd,directory,null){job.ensureActive()}?.let { return@withContext it }
+        }
         val ex = MediaExtractor()
         var temporary: File? = null
         try {
@@ -56,6 +61,9 @@ class AndroidEngine(private val context: Context, private val directory: File,pr
                         }
                     }
                 }
+                android.os.ParcelFileDescriptor.open(tmp,android.os.ParcelFileDescriptor.MODE_READ_ONLY).use {
+                    NativeAudio.readSound(it.fd,directory,null){job.ensureActive()}?.let { src -> return@withContext src }
+                }
                 ex.setDataSource(tmp.path)
             }
             val index = (0 until ex.trackCount).firstOrNull {
@@ -67,6 +75,10 @@ class AndroidEngine(private val context: Context, private val directory: File,pr
             StoreWriter(directory).use { writer ->
                 var resampler: Resampler? = null
                 var rate = 0
+                var decoded = 0L
+                val aacDuration=if(mime==MediaFormat.MIMETYPE_AUDIO_AAC && format.containsKey(MediaFormat.KEY_TRACK_ID) &&
+                    format.containsKey(MediaFormat.KEY_DURATION))
+                    format.getLong(MediaFormat.KEY_DURATION) else 0L
                 fun consume(data: ByteBuffer, fmt: MediaFormat) {
                     val sampleRate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                     val channels = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
@@ -90,7 +102,10 @@ class AndroidEngine(private val context: Context, private val directory: File,pr
                         2 -> data.short / 32768f
                         else -> ((data.get().toInt() and 255)-128) / 128f
                     }
-                    while (data.remaining() >= channels*bytes) {
+                    // Respect the container's end timestamp for a partial AAC access unit.
+                    val end=if(aacDuration>0)(aacDuration/1_000_000.0*sampleRate).roundToLong() else Long.MAX_VALUE
+                    while (data.remaining() >= channels*bytes && decoded<end) {
+                        decoded++
                         val l = sample()
                         resampler!!.push(l,if (channels==1) l else sample())
                     }
@@ -123,10 +138,10 @@ class AndroidEngine(private val context: Context, private val directory: File,pr
                                     val input = codec.getInputBuffer(i)!!
                                     input.clear()
                                     val count = ex.readSampleData(input,0)
-                                    eof = count < 0
-                                    codec.queueInputBuffer(i,0,max(count,0),max(0,ex.sampleTime),
+                                    val pts=max(0,ex.sampleTime)
+                                    eof=count<0 || !ex.advance()
+                                    codec.queueInputBuffer(i,0,max(count,0),pts,
                                         if (eof) MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0)
-                                    if (!eof) ex.advance()
                                     idle = 0
                                 }
                             }

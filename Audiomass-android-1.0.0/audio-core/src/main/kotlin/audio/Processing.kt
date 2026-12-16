@@ -9,6 +9,8 @@ enum class Effect(private val caption: String,private val suffix: String="",val 
     STRETCH("保调变速","倍",.5f,2f,1.25f), LOOP("无缝循环","ms",5f,500f,50f),
     DECLICK("去咔嗒","阈值",.03f,.9f,.3f), REPAIR("接缝修复","阈值",.015f,.8f,.18f),
     SILENCE("移除静音","dB",-80f,-20f,-48f), AUTOMATE("增益包络","起始 dB",-60f,18f,-12f),
+    MATRIX("声道矩阵"), DC("去直流偏移"), CHORUS("合唱","Hz",.1f,5f,.8f),
+    PINGPONG("乒乓延迟","ms",20f,800f,250f),
     LEFT("仅取左声道"), RIGHT("仅取右声道"),
     GAIN("增益","dB",-36f,18f,3f), IN("淡入"), OUT("淡出"), NORMAL("峰值归一化","dB",-12f,0f,-1f),
     RMS("RMS 归一化","dB",-36f,-6f,-18f), COMPRESS("压缩","dB",-48f,0f,-18f),
@@ -27,9 +29,11 @@ class Processor(private val effect: Effect, value: Float, val length: Long, priv
     private val scale=10.0.pow(value/20.0).toFloat()
     private val strength=value
     private val line=FloatArray(2*when(effect) {
-        Effect.DELAY -> max(1,(value*RATE/1000).toInt())
+        Effect.CHORUS -> RATE/20
+        Effect.DELAY,Effect.PINGPONG -> max(1,(value*RATE/1000).toInt())
         else -> 1
     })
+    private val matrix=knobs.points.takeIf {it.size==4} ?: listOf(1f,0f,0f,1f)
     private val attack=(1-exp(-1000.0/(RATE*knobs.attack.coerceAtLeast(.1f)))).toFloat()
     private val release=(1-exp(-1000.0/(RATE*knobs.release.coerceAtLeast(1f)))).toFloat()
     private val room=if(effect==Effect.REVERB)Room(knobs) else null
@@ -60,6 +64,9 @@ class Processor(private val effect: Effect, value: Float, val length: Long, priv
             if(effect==Effect.GATE)envelope+=(peak-envelope)*(if(peak>envelope).025f else .0004f)
             val compression=if(effect==Effect.COMPRESS)gainReduction() else 1f
             val f=position.toDouble()/max(1L,length-1)
+            val base=((position*2)%line.size).toInt()
+            val echoL=line[base]
+            val echoR=line[base+1]
             for(ch in 0..1) {
                 val v=x[i*2+ch]
                 val j=((position*2+ch)%line.size).toInt()
@@ -72,6 +79,24 @@ class Processor(private val effect: Effect, value: Float, val length: Long, priv
                     Effect.LIMIT -> v.coerceIn(-scale,scale)
                     Effect.INVERT -> -v
                     Effect.REVERB -> v*(1f-strength*.01f)+room!!.tick(ch,v)*strength*.01f
+                    Effect.MATRIX -> left*matrix[2*ch]+right*matrix[2*ch+1]
+                    Effect.DC -> {
+                        val y=v-x1[ch]+.9987f*y1[ch]
+                        x1[ch]=v;y1[ch]=y
+                        y
+                    }
+                    Effect.PINGPONG -> {
+                        line[j]=if(ch==0)(left+right)*.5f+echoR*knobs.feedback else echoL*knobs.feedback
+                        v*(1-knobs.wet)+(if(ch==0)echoL else echoR)*knobs.wet
+                    }
+                    Effect.CHORUS -> {
+                        val delay=RATE*(.017+.004*sin(2*PI*strength*position/RATE+ch*PI/2))
+                        val k=(j+line.size-2*delay.toInt())%line.size
+                        val t=(delay-delay.toInt()).toFloat()
+                        val delayed=line[k]*(1-t)+line[(k+line.size-2)%line.size]*t
+                        line[j]=v
+                        v*(1-knobs.wet)+delayed*knobs.wet
+                    }
                     Effect.DELAY -> {
                         val delayed=line[j]
                         line[j]=v+delayed*knobs.feedback

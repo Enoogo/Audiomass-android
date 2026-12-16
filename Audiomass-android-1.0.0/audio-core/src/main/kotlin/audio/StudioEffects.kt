@@ -50,7 +50,7 @@ fun studioEffect(dir:File,c:Clip,fx:Effect,value:Float,opts:FxSettings,cancel:()
                 }
             }
             when(fx) {
-                Effect.STRETCH -> stretch(c.length,value,::read,dest,cancel)
+                Effect.STRETCH -> stretch(c.length,value,opts.knobs.points.firstOrNull() ?: 40f,::read,dest,cancel)
                 Effect.LOOP -> {
                     val fade=frames(value/1000.0).coerceIn(1,max(1,c.length/3))
                     require(c.length>=6) { tr("片段过短") }
@@ -158,10 +158,10 @@ fun studioEffect(dir:File,c:Clip,fx:Effect,value:Float,opts:FxSettings,cancel:()
     }
 }
 
-// Overlap-add 40 ms grains. Search near each nominal analysis hop using a normalized stereo correlation.
-private fun stretch(length:Long,rate:Float,read:(Long,Int,FloatArray)->Unit,out:StoreWriter,cancel:()->Unit) {
+// Overlap-add 5–40 ms grains. Search near each nominal analysis hop using a normalized stereo correlation.
+private fun stretch(length:Long,rate:Float,grainMs:Float,read:(Long,Int,FloatArray)->Unit,out:StoreWriter,cancel:()->Unit) {
     require(rate in .5f..2f)
-    val hop=min(960L,length/2).toInt()
+    val hop=min((grainMs.coerceIn(5f,40f)*RATE/2000).roundToLong(),length/2).toInt()
     require(hop>=16) { tr("片段过短") }
     val search=min(240,hop/2)
     val target=(length/rate.toDouble()).roundToLong()

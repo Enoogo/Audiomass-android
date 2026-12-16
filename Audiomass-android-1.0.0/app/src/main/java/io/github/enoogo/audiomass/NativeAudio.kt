@@ -9,7 +9,7 @@ import kotlin.math.min
 
 internal object NativeAudio {
     init { System.loadLibrary("audiomass") }
-    private external fun openEncoder(channels: Int, kbps: Int): Long
+    private external fun openEncoder(channels: Int, kbps: Int, rate: Int): Long
     private external fun encode(handle: Long, pcm: FloatArray, frames: Int, result: ByteArray): Int
     private external fun closeEncoder(handle: Long)
     private external fun finalHeader(handle: Long,data:ByteArray):Int
@@ -17,8 +17,53 @@ internal object NativeAudio {
     private external fun denoise(handle: Long, pcm: FloatArray)
     private external fun closeDenoiser(handle: Long)
 
+    private external fun openSound(fd:Int,write:Boolean,params:IntArray,quality:Double):Long
+    private external fun transfer(ptr:Long,pcm:FloatArray,count:Int,write:Boolean):Int
+    private external fun closeSound(ptr:Long):Int
+
+    fun readSound(fd:Int,dir:File,raw:Spec?,cancel:()->Unit):Source? {
+        val params=raw?.let { intArrayOf(it.rate,it.channels,it.encoding()) } ?: IntArray(3)
+        val ptr=openSound(fd,false,params,0.0)
+        if(ptr==0L)return null
+        try {
+            StoreWriter(dir).use { dest ->
+                val samples=FloatArray(2*BLOCK)
+                val convert=Resampler(params[0],dest::append)
+                while(true) {
+                    cancel()
+                    val n=transfer(ptr,samples,BLOCK,false)
+                    check(n>=0){bilingual("音频数据损坏","Invalid audio data")}
+                    if(n==0)break
+                    repeat(n) { i ->
+                        convert.push(samples[i*params[1]],samples[(i+1)*params[1]-1])
+                    }
+                }
+                convert.finish()
+                return dest.commit()
+            }
+        } finally { closeSound(ptr) }
+    }
+
+    fun writeSound(file:File,spec:Spec,mixer:Mixer,span:Span,progress:(Long)->Unit) {
+        android.os.ParcelFileDescriptor.open(file,android.os.ParcelFileDescriptor.MODE_READ_WRITE or
+            android.os.ParcelFileDescriptor.MODE_CREATE or android.os.ParcelFileDescriptor.MODE_TRUNCATE).use { fd ->
+            val params=intArrayOf(spec.rate,spec.channels,spec.encoding())
+            val quality=if(spec.format==Format.FLAC)spec.compression/8.0 else spec.vbr/10.0
+            val ptr=openSound(fd.fd,true,params,quality)
+            check(ptr!=0L){bilingual("编码参数不可用","Unsupported encoder settings")}
+            try {
+                renderAt(mixer,span,spec.rate,progress) { pcm,n ->
+                    if(spec.dither && spec.bits==16 && spec.format==Format.WAV) {
+                        repeat(2*n){pcm[it]+=(kotlin.random.Random.nextFloat()-kotlin.random.Random.nextFloat())/32768}
+                    }
+                    check(transfer(ptr,pcm,n,true)==n){tr("无法写入所选位置")}
+                }
+            } finally { check(closeSound(ptr)==0){tr("无法写入所选位置")} }
+        }
+    }
+
     fun mp3(file: File, spec: Spec, mixer: Mixer, span: Span, progress: (Long)->Unit) {
-        val handle=openEncoder(spec.channels,spec.quality)
+        val handle=openEncoder(spec.channels,spec.quality,spec.rate)
         check(handle!=0L) { tr("MP3 编码器初始化失败") }
         try {
             val pcm=FloatArray(BLOCK*2)

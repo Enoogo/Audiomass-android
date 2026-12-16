@@ -187,8 +187,8 @@ class StoreWriter(private val directory: File, val id: String = java.util.UUID.r
     private val stream = file.outputStream().buffered(65536)
     private val peaks = File(directory,"$id.peaks")
     private val levels = DataOutputStream(peaks.outputStream().buffered())
-    private var low=1f
-    private var high=-1f
+    private var peakL=0f
+    private var peakR=0f
     private val block = ByteBuffer.allocate(BLOCK*8).order(ByteOrder.LITTLE_ENDIAN)
     private var saved = false
     var count = 0L
@@ -197,7 +197,7 @@ class StoreWriter(private val directory: File, val id: String = java.util.UUID.r
         require(l.isFinite() && r.isFinite())
         if (count % (BLOCK*256) == 0L) check(directory.usableSpace > 16*1024*1024) { tr("存储空间不足") }
         block.putFloat(l).putFloat(r)
-        low=minOf(low,l,r); high=maxOf(high,l,r)
+        peakL=max(peakL,abs(l));peakR=max(peakR,abs(r))
         count++
         if(count%256==0L) saveLevel()
         if (!block.hasRemaining()) flush()
@@ -206,9 +206,12 @@ class StoreWriter(private val directory: File, val id: String = java.util.UUID.r
         stream.write(block.array(),0,block.position())
         block.clear()
     }
+    private var peaksWritten=0L
     private fun saveLevel() {
-        levels.writeFloat(low); levels.writeFloat(high)
-        low=1f; high=-1f
+        // A NaN header distinguishes L/R absolute peaks from legacy min/max.
+        if(peaksWritten++==0L) levels.writeFloat(Float.NaN)
+        levels.writeFloat(peakL);levels.writeFloat(peakR)
+        peakL=0f;peakR=0f
     }
     fun commit(): Source {
         check(count > 0) { tr("没有可用音频") }

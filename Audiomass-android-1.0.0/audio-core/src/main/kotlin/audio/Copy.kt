@@ -4,6 +4,11 @@ package audio
 object Copy {
     @Volatile var english = false
     internal val translations=mapOf(
+        "采样点" to "Sample editor",
+        "声道矩阵" to "Stereo matrix",
+        "合唱" to "Chorus",
+        "去直流偏移" to "DC blocker",
+        "乒乓延迟" to "Ping-pong delay",
         "实时频谱" to "Live spectrum",
         "选择可见区域" to "Select visible range",
         "打开片段" to "Open in editor",

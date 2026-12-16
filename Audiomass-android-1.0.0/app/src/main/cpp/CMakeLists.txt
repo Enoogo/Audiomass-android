@@ -17,3 +17,5 @@ add_library(audiomass SHARED bridge.c
     "${R}/src/rnn_reader.c" "${R}/src/pitch.c" "${R}/src/kiss_fft.c" "${R}/src/celt_lpc.c")
 target_include_directories(audiomass PRIVATE "${R}/include" "${R}/src" "${L}/include")
 target_link_libraries(audiomass PRIVATE mp3lame m)
+include(formats.cmake)
+target_compile_definitions(FLAC PRIVATE HAVE_FSEEKO=1)

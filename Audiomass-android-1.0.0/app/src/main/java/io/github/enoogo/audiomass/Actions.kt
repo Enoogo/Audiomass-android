@@ -115,7 +115,10 @@ private fun Project.json(): JSONObject {
 }
 val Session.drafts get()=File(app.filesDir,"drafts").apply { mkdirs() }
 fun Session.saveDraft(title: String) = task(tr("保存草稿")) {
-    val p=project
+    writeDraft(title,project)
+}
+
+suspend fun Session.writeDraft(title:String,p:Project) {
     val safe=title.trim().replace(Regex("[^a-zA-Z0-9一-龥 _-]"),"_").take(50).ifBlank { tr("工程") }
     withContext(Dispatchers.IO) {
         val file=File(drafts,"$safe-${System.currentTimeMillis()}.json")
