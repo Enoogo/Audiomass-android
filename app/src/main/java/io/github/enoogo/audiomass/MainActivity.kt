@@ -239,7 +239,7 @@ private fun Notices(close: () -> Unit) {
             runCatching { context.assets.open(it).bufferedReader().use { reader -> reader.readText() } }.getOrDefault("")
         }
     }
-    AlertDialog(onDismissRequest = close, title = { Text("AudioMass 1.1.0") },
+    AlertDialog(onDismissRequest = close, title = { Text("AudioMass 1.3.0") },
         text = { SelectionContainerText(bilingual("原作 github.com/pkalogiros/audiomass\n安卓版本 github.com/Enoogo/Audiomass-android\n\n","Original project: github.com/pkalogiros/audiomass\nAndroid port: github.com/Enoogo/Audiomass-android\n\n") + info) },
         confirmButton = { TextButton(close) { Text(tr("关闭")) } })
 }
