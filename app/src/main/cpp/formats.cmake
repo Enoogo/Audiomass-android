@@ -1,0 +1,50 @@
+# Build the codecs into a separately replaceable libsndfile.so.
+foreach(opt BUILD_SHARED_LIBS BUILD_CXXLIBS BUILD_TESTING BUILD_EXAMPLES BUILD_PROGRAMS BUILD_DOCS
+        INSTALL_CMAKE_CONFIG_MODULE INSTALL_CMAKE_PACKAGE_MODULE OPUS_INSTALL_CMAKE_CONFIG_MODULE)
+    set(${opt} OFF CACHE BOOL "" FORCE)
+endforeach()
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+add_subdirectory("${AUDIO_DEPS}/ogg" ogg EXCLUDE_FROM_ALL)
+add_subdirectory("${AUDIO_DEPS}/opus" opus EXCLUDE_FROM_ALL)
+set(HAVE_FSEEKO 1 CACHE INTERNAL "Bionic provides fseeko64 via a header redirect" FORCE)
+add_subdirectory("${AUDIO_DEPS}/flac" flac EXCLUDE_FROM_ALL)
+set(V "${AUDIO_DEPS}/vorbis")
+file(GLOB VF "${V}/lib/*.c")
+list(FILTER VF EXCLUDE REGEX "/(barkmel|misc|psytune|tone|vorbisfile)[.]c$")
+add_library(vorbis STATIC ${VF})
+target_include_directories(vorbis PUBLIC "${V}/include" PRIVATE "${V}/lib")
+target_link_libraries(vorbis PUBLIC ogg m)
+
+# Bionic API 26+, all Android ABIs are little endian. Avoid host probes.
+set(S "${AUDIO_DEPS}/sndfile-current")
+set(PACKAGE_NAME libsndfile)
+set(PROJECT_VERSION "9d22c2a")
+set(CPACK_PACKAGE_VERSION_FULL "${PROJECT_VERSION}")
+set(CPU_IS_LITTLE_ENDIAN 1)
+set(COMPILER_IS_GCC 1)
+foreach(feature BYTESWAP_H CALLOC CEIL DECL_S_IRGRP DLFCN_H ENDIAN_H EXTERNAL_XIPH_LIBS
+        FLOOR FMOD FREE FSTAT FSTAT64 FSYNC FTRUNCATE GETPAGESIZE GETTIMEOFDAY GMTIME GMTIME_R
+        INTTYPES_H LIBM LOCALE_H LOCALTIME LOCALTIME_R LRINT LRINTF LROUND LSEEK LSEEK64 MALLOC
+        MEMORY_H MMAP OPEN PIPE READ REALLOC SETLOCALE SNPRINTF SSIZE_T STDINT_H STDLIB_H
+        STRINGS_H STRING_H SYS_STAT_H SYS_TIME_H SYS_TYPES_H SYS_WAIT_H UNISTD_H STDBOOL_H
+        VSNPRINTF WAITPID WRITE)
+    set(HAVE_${feature} 1)
+endforeach()
+foreach(type SHORT INT LONG LONG_LONG FLOAT DOUBLE SIZE_T WCHAR_T)
+    set(SIZEOF_${type}_CODE "#define SIZEOF_${type} __SIZEOF_${type}__")
+endforeach()
+foreach(type VOIDP SSIZE_T)
+    set(SIZEOF_${type}_CODE "#define SIZEOF_${type} __SIZEOF_POINTER__")
+endforeach()
+foreach(type INT64_T LOFF_T OFF_T OFF64_T)
+    set(SIZEOF_${type}_CODE "#define SIZEOF_${type} 8")
+endforeach()
+configure_file("${S}/src/config.h.cmake" sf/config.h)
+file(COPY "${AUDIO_DEPS}/opus/include/" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/sf/opus")
+file(GLOB SF "${S}/src/*.c" "${S}/src/G72x/*.c" "${S}/src/GSM610/*.c" "${S}/src/ALAC/*.c")
+list(FILTER SF EXCLUDE REGEX "/(new|windows|test_.*|.*_test)[.]c$")
+add_library(sndfile SHARED ${SF})
+target_compile_definitions(sndfile PRIVATE _FILE_OFFSET_BITS=64)
+target_include_directories(sndfile PUBLIC "${S}/include" PRIVATE "${S}/src" "${CMAKE_CURRENT_BINARY_DIR}/sf")
+target_link_libraries(sndfile PRIVATE vorbis opus FLAC ogg m)
+target_link_libraries(audiomass PRIVATE sndfile)
