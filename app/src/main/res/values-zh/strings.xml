@@ -1,0 +1,4 @@
+<resources>
+    <string name="widget_title">快速录音</string>
+    <string name="widget_description">打开 AudioMass 独立录音，停止后另存为草稿。</string>
+</resources>

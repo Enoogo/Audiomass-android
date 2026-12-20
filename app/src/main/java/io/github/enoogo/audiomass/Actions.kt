@@ -87,21 +87,23 @@ fun Session.transform(factor: Float, anchor: Float=0.5f, shift: Float=0f) {
         .coerceIn(0,max(0L,project.duration-visible))
 }
 fun Session.snapZero() {
-    val c=clip ?: return
-    if (cursor !in c.start until c.end) { status=tr("指针不在片段上");return }
+    val c=clip ?: run { status=tr("请先选择片段");return }
+    val selection=range
+    if (selection==null && cursor !in c.start until c.end) { status=tr("指针不在片段上");return }
     val center=cursor
     task(tr("查找过零点")) {
-        cursor=withContext(Dispatchers.IO) {
-            val a=max(c.start,center-1024)
-            val n=min(c.end-a,2048L).toInt()
-            val x=FloatArray(n*2)
-            DiskReader(dir).use { it.read(c.source,c.offset+(a-c.start),n,x) }
-            (1 until n).filter { x[it*2]*x[it*2-2]<=0 }.minByOrNull { abs(a+it-center) }?.let { a+it } ?: center
+        val result=withContext(Dispatchers.IO) {
+            DiskReader(dir).use { reader ->
+                val snapped=selection?.let { reader.snapSelection(c,it) }
+                (snapped?.start ?: reader.zeroCrossing(c,center)) to snapped
+            }
         }
+        cursor=result.first
+        range=result.second
     }
 }
 
-private fun Project.json(): JSONObject {
+internal fun Project.json(): JSONObject {
     val data=JSONObject().put("version",1).put("master",master.toDouble())
     val ts=JSONArray()
     for(t in tracks) {
@@ -129,13 +131,12 @@ suspend fun Session.writeDraft(title:String,p:Project) {
     draftRevision++
     status=tr("草稿已保存")
 }
-fun Session.restoreDraft(file: File) = task(tr("打开草稿")) {
-    val loaded=withContext(Dispatchers.IO) {
-        val data=JSONObject(file.readText())
+internal fun Session.parseProject(data: JSONObject): Project {
         require(data.getInt("version")==1)
         val tracks=data.getJSONArray("tracks")
         val marks=data.getJSONArray("markers")
-        Project(List(tracks.length()) { i ->
+        require(tracks.length()<=4096 && marks.length()<=65536)
+        return Project(List(tracks.length()) { i ->
             val t=tracks.getJSONObject(i)
             val cs=t.getJSONArray("clips")
             Track(t.getString("name"),List(cs.length()) { j ->
@@ -148,6 +149,12 @@ fun Session.restoreDraft(file: File) = task(tr("打开草稿")) {
             val m=marks.getJSONArray(it)
             Marker(m.getLong(0),m.getString(1),m.optString(2,"#EE9B48"),m.optBoolean(3,false))
         },data.optDouble("bpm",120.0).toFloat(),data.optInt("beats",4),data.optInt("unit",4))
+}
+
+fun Session.restoreDraft(file: File) = task(tr("打开草稿")) {
+    val loaded=withContext(Dispatchers.IO) {
+        require(file.length()<=MAX_SESSION_BYTES) { tr("无法完成操作") }
+        parseProject(JSONObject(file.readText()))
     }
     commit(loaded); select(0); range=null; cursor=0
     status=tr("已打开草稿，可撤销恢复原工程")

@@ -51,7 +51,9 @@ fun Session.load(uri: Uri)=task(tr("导入多轨工程")) {
             })
         } finally { temp.delete() }
     }
+    // Opening an exchange file must not strand the user's unsaved session.
     commit(p)
+    clipboard=null
     val selectedTrack=p.tracks.indexOfFirst { t -> t.clips.any { it.id==p.view.selected } }
     select(if(selectedTrack>=0)selectedTrack else p.view.track,p.view.selected.takeIf {selectedTrack>=0})
     range=null
@@ -70,7 +72,10 @@ fun Session.applyFx(effect: Effect,value: Float,preview: Boolean,opts: FxSetting
     val source=withContext(Dispatchers.IO) {
         val job=coroutineContext.job
         when(effect) {
+            Effect.SPECTRAL, Effect.PITCH, Effect.TUNE ->
+                Spectral.render(dir,c,effect,value,opts.tuning) { job.ensureActive() }
             Effect.VOICE -> NativeAudio.voice(dir,c) { job.ensureActive() }
+            Effect.PHASER, Effect.CRUSH, Effect.MULTIBAND,
             Effect.GRAPHIC, Effect.PARAMETRIC, Effect.LUFS, Effect.STRETCH, Effect.SILENCE, Effect.LOOP,
             Effect.DECLICK, Effect.REPAIR, Effect.AUTOMATE, Effect.LEFT, Effect.RIGHT ->
                 studioEffect(dir,c,effect,value,opts) { job.ensureActive() }
@@ -116,7 +121,7 @@ fun Session.measure() = task(tr("正在计算响度与频谱")) {
 }
 
 @Composable
-fun MediaTools(s: Session,home: Boolean) {
+fun MediaTools(s: Session,home: Boolean,compact:Boolean=false) {
     val permission=rememberLauncherForActivityResult(RequestPermission()) {
         if(it) s.record() else s.status=tr("未获得麦克风权限，原工程未改变")
     }
@@ -125,52 +130,66 @@ fun MediaTools(s: Session,home: Boolean) {
     val convert=rememberLauncherForActivityResult(OpenDocument()) { uri ->
         if(uri!=null){ s.pause();s.conversion=uri;s.commandSheet="导出" }
     }
-    val target=rememberLauncherForActivityResult(StartActivityForResult()) { result ->
-        val source=s.conversion
-        val take=s.take
-        s.conversion=null;s.take=null
-        if(result.resultCode==android.app.Activity.RESULT_OK) result.data?.data?.let { s.export(it,s.pendingExport,source,take) }
-    }
+    val activity=androidx.compose.ui.platform.LocalContext.current as MainActivity
     if(home) {
-        Tools {
-            FilledTonalButton({s.commandSheet="录音"}) { Text(tr("录音")) }
-            OutlinedButton({load.launch(arrayOf("*/*"))}) {Text(tr("打开工程"))}
-            TextButton({s.demo()}) {Text(tr("双轨示例"))}
-        }
-        Tools {
-            OutlinedButton({s.commandSheet="网址"}) {Text(tr("从网址导入"))}
-            OutlinedButton({s.commandSheet="标签"}) {Text(tr("ID3 标签"))}
-            if(s.project.duration>0) TextButton({s.commandSheet="导出"}) {Text(tr("导出"))}
-        }
-        Tools {
-            OutlinedButton({convert.launch(arrayOf("*/*"))}) {Text(bilingual("格式转换","Convert file"))}
-            OutlinedButton({s.commandSheet="PCM"}) {Text(bilingual("导入裸 PCM","Import raw PCM"))}
+        val items=listOf(
+            Triple("打开工程",R.drawable.ms_folder_zip, {load.launch(arrayOf("*/*"))}),
+            Triple("双轨示例",R.drawable.ms_library_music, {s.demo()}),
+            Triple("从网址导入",R.drawable.ms_link, {s.commandSheet="网址"}),
+            Triple("格式转换",R.drawable.ms_transform, {convert.launch(arrayOf("*/*"))}),
+            Triple("导入裸 PCM",R.drawable.ms_settings_input_component, {s.commandSheet="PCM"}),
+            Triple("ID3 标签",R.drawable.ms_sell, {s.commandSheet="标签"})
+        )
+        Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            for(row in items.chunked(3)) Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                for((title,icon,action) in row) Surface(onClick=action,
+                    modifier=Modifier.weight(1f).fillMaxHeight(),shape=MaterialTheme.shapes.large,
+                    color=MaterialTheme.colorScheme.surfaceContainer) {
+                    Column(Modifier.heightIn(min=78.dp).padding(horizontal=4.dp,vertical=10.dp),
+                        verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally) {
+                        Symbol(icon,tint=MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.height(6.dp))
+                        Text(tr(title),style=MaterialTheme.typography.labelLarge,
+                            textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+                    }
+                }
+            }
         }
         FolderBrowser(s)
         HomeExtras(s)
     } else {
-        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-            listOf("剪辑","效果","混音","更多").forEach { name ->
-                TextButton({s.commandSheet=name},Modifier.weight(1f),enabled=name!="效果" || s.clip!=null,
-                    contentPadding=PaddingValues(0.dp)) {Text(tr(name))}
-            }
-            TextButton({s.commandSheet="导出"},Modifier.weight(1f),enabled=s.project.duration>0,contentPadding=PaddingValues(0.dp)) {Text(tr("导出"))}
+        val add=rememberLauncherForActivityResult(OpenMultipleDocuments()) { items ->
+            if (items.isNotEmpty()) s.importShared(items)
         }
+        val append=rememberLauncherForActivityResult(OpenMultipleDocuments()) { items ->
+            if (items.isNotEmpty()) s.importShared(items,true)
+        }
+        fun dispatch(tool:Tool) {
+            when(tool.id) {
+                "open" -> load.launch(arrayOf("*/*"))
+                "convert" -> convert.launch(arrayOf("*/*"))
+                "append" -> append.launch(arrayOf("*/*"))
+                "import" -> add.launch(arrayOf("*/*"))
+                else -> s.runEditorTool(tool)
+            }
+        }
+        EditorDock(s,compact,::dispatch)
+        if (s.commandSheet=="工具") ToolDrawer(s,::dispatch)
         StudioPanels(s)
     }
     if(s.commandSheet=="PCM") RawPanel(s)
     if(s.commandSheet=="录音") RecorderPanel(s){permission.launch(android.Manifest.permission.RECORD_AUDIO)}
     if(s.commandSheet=="导出") ExportPanel(s,{s.commandSheet="";s.conversion=null;s.take=null}) { name,v ->
-        s.pendingExport=v
         s.commandSheet=""
         val mime=if(v.format==Format.M4A)"audio/mp4" else v.format.mime
         val suffix="."+v.format.extension
         val fileName=if(name.endsWith(suffix,true))name else name+suffix
-        target.launch(android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).apply {
+        activity.saveAs(android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(android.content.Intent.CATEGORY_OPENABLE)
             type=mime
             putExtra(android.content.Intent.EXTRA_TITLE,fileName)
-        })
+        },ExportRequest(v,s.conversion,s.take))
     }
 }
 
@@ -238,7 +257,8 @@ private fun RateChooser(spec:Spec,change:(Spec)->Unit) {
     var menu by remember {mutableStateOf(false)}
     Box {
         OutlinedButton({menu=true},enabled=spec.format.rates.size>1) {
-            Text(bilingual("采样率","Sample rate")+"   ${spec.rate} Hz  ▾")
+            Text(bilingual("采样率","Sample rate")+"   ${spec.rate} Hz")
+            Symbol(R.drawable.ms_arrow_drop_down)
         }
         DropdownMenu(menu,{menu=false}) {
             spec.format.rates.forEach { rate ->
@@ -251,6 +271,20 @@ private fun RateChooser(spec:Spec,change:(Spec)->Unit) {
 @Composable
 private fun RawPanel(s:Session) {
     var spec by remember {mutableStateOf(Spec(Format.PCM))}
+    var fork by remember { mutableStateOf("") }
+    val metadata=rememberLauncherForActivityResult(OpenDocument()) { uri ->
+        if(uri!=null) s.task(bilingual("读取 SD2 参数","Read SD2 parameters")) {
+            val parsed=withContext(Dispatchers.IO) {
+                val data=checkNotNull(s.app.contentResolver.openInputStream(uri))
+                try { data.use { Sd2.read(it) } }
+                catch(e:Exception) { null }
+            }
+            if(parsed!=null) {
+                spec=parsed.spec()
+                fork=bilingual("已载入 SD2 参数。请选择配对的声音文件。","SD2 parameters loaded. Choose the matching audio file.")
+            } else fork=bilingual("无法读取资源分支，请检查文件或手动设置参数。","Invalid resource fork. Check the file or enter settings manually.")
+        }
+    }
     val open=rememberLauncherForActivityResult(OpenDocument()) { uri ->
         if(uri!=null) {
             s.commandSheet=""
@@ -271,9 +305,18 @@ private fun RawPanel(s:Session) {
     ToolSheet(bilingual("导入裸 PCM","Import raw PCM"),{s.commandSheet=""}) {
         RateChooser(spec){spec=it}
         Tools { for(n in 1..2)FilterChip(n==spec.channels,{spec=spec.copy(channels=n)},{Text(if(n==1)tr("单声道") else tr("立体声"))}) }
-        Tools { for(b in listOf(16,24,32))FilterChip(b==spec.bits,{spec=spec.copy(bits=b)},{Text(if(b==32)tr("32 浮点") else "$b bit")}) }
+        Tools {
+            for(b in listOf(8,16,24,32)) FilterChip(b==spec.bits && !spec.integer32,
+                {spec=spec.copy(bits=b,integer32=false)},{Text(if(b==32)tr("32 浮点") else "$b bit")})
+            FilterChip(spec.integer32,{spec=spec.copy(bits=32,integer32=true)},{Text("32 int")})
+        }
         ToggleRow(bilingual("大端字节序","Big endian"),spec.bigEndian){spec=spec.copy(bigEndian=it)}
-        Button({open.launch(arrayOf("*/*"))}){Text(tr("选取文件"))}
+        Text(bilingual("整数使用有符号 PCM。SD2 可先读取配套的资源分支文件，或自行设置大端格式。",
+            "Use signed PCM. For SD2, load the resource fork first or set big-endian parameters manually."),
+            style=MaterialTheme.typography.bodySmall)
+        OutlinedButton({metadata.launch(arrayOf("*/*"))}) {Text(bilingual("读取 SD2 资源分支","Load SD2 resource fork"))}
+        if(fork.isNotEmpty())Text(fork)
+        Button({open.launch(arrayOf("*/*"))}){Text(bilingual("选取声音文件","Choose audio data"))}
     }
 }
 

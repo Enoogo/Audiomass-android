@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import audio.*
@@ -25,6 +24,8 @@ fun ImportButton(s: Session, append: Boolean=false, done: ()->Unit) {
         }
     }
     Button(onClick={ picker.launch(arrayOf("*/*")) }, enabled=s.busy.isEmpty()) {
+        Symbol(if (append) R.drawable.ms_playlist_add else R.drawable.ms_audio_file)
+        Spacer(Modifier.width(6.dp))
         Text(if(append) tr("追加到轨尾") else if (s.project.tracks.isEmpty()) tr("打开音频") else tr("导入新轨"))
     }
 }
@@ -32,24 +33,53 @@ fun ImportButton(s: Session, append: Boolean=false, done: ()->Unit) {
 @Composable
 fun Home(s: Session, go: (String)->Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(14.dp)) {
-        Text(tr("工作台"),style=MaterialTheme.typography.headlineMedium)
         var help by remember { mutableStateOf(false) }
-        TextButton({ help=true }) {Text(tr("使用指南 · 手势与快捷键"))}
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            Text(tr("工作台"),Modifier.weight(1f),style=MaterialTheme.typography.headlineMedium)
+            TextButton({help=true}) {
+                Symbol(R.drawable.ms_help)
+                Spacer(Modifier.width(6.dp))
+                Text(bilingual("使用指南","Quick guide"))
+            }
+        }
         if(help) ToolSheet(tr("欢迎使用 AudioMass"),{help=false}) {
             Text(tr("打开音频，或加载双轨示例。编辑只影响应用中的工作副本。"))
             Text(tr("轻触定位，拖动建立选区。双击波形选中片段，按住端点调整范围。平移模式下双指缩放，移动模式下可跨轨拖放。"))
             Text(tr("剪辑面板可以改名、分割、复制和粘贴。让同轨两个片段部分重叠后点交叉淡化，再点一次可取消。"))
-            Text(tr("在混音器调整每轨高度和声像。指定待录轨后，从当前指针处录音。更多面板提供节拍和频谱分析。"))
+            Text(bilingual("在混音器调整每轨高度和声像。指定待录轨后，从当前指针处录音。点工具可分析节拍和频谱。",
+                "Use Mix for track heights and panning. Arm one track to record at the playhead. Open Tools for tempo and spectrum analysis."))
+            Text(bilingual("工具页可搜索所有命令。点自定义工具，选择一级工具栏、二级工具或三级更多，再用箭头排序。",
+                "Search commands in Tools. Choose Customize tools to place and order shortcuts on the bar, in Tools or in More tools."))
             Text(tr("键盘可用空格播放，Ctrl 加 Z、Y、A、X、C、V 撤销、重做、全选、剪切、复制和粘贴。"))
             Text(tr("请主动保存草稿。卸载或清理应用前先导出 AMSS 工程。"))
         }
-        Card(colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.secondaryContainer)) {
-            Column(Modifier.fillMaxWidth().padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+        Card(colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.secondaryContainer),
+            shape=MaterialTheme.shapes.extraLarge) {
+            Column(Modifier.fillMaxWidth().padding(20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
                 Text(if(s.project.tracks.isEmpty()) tr("开始剪辑") else tr("当前工程"),style=MaterialTheme.typography.titleLarge)
                 Text(if(s.project.tracks.isEmpty()) tr("选择本地音频或视频的声音轨道") else
-                    bilingual("${s.project.tracks.size} 条轨道   ·   ${time(s.project.duration)}","Tracks: ${s.project.tracks.size}   ·   ${time(s.project.duration)}"))
-                ImportButton(s) { go(if(s.project.tracks.size>1) "多轨" else "编辑") }
-                if(s.track!=null) OutlinedButton({ go("编辑") }) { Text(tr("继续编辑")) }
+                    bilingual("${s.project.tracks.size} 条轨道   ·   ${time(s.project.duration)}","Tracks: ${s.project.tracks.size}   ·   ${time(s.project.duration)}"),
+                    style=MaterialTheme.typography.bodyMedium)
+                Tools {
+                    ImportButton(s) { go(if(s.project.tracks.size>1) "多轨" else "编辑") }
+                    OutlinedButton({s.commandSheet="录音"}) {
+                        Symbol(R.drawable.ms_mic)
+                        Spacer(Modifier.width(6.dp))
+                        Text(tr("录音"))
+                    }
+                }
+                if(s.track!=null) Tools {
+                    TextButton({ go(if(s.project.tracks.size>1)"多轨" else "编辑") }) {
+                        Symbol(R.drawable.ms_graphic_eq)
+                        Spacer(Modifier.width(6.dp))
+                        Text(tr("继续编辑"))
+                    }
+                    if(s.project.duration>0) TextButton({s.commandSheet="导出"}) {
+                        Symbol(R.drawable.ms_ios_share)
+                        Spacer(Modifier.width(6.dp))
+                        Text(tr("导出"))
+                    }
+                }
             }
         }
         MediaTools(s,true)
@@ -65,8 +95,11 @@ fun Home(s: Session, go: (String)->Unit) {
             }},Modifier.fillMaxWidth()) { Text(tr("分享刚导出的文件")) }
         }
         Drafts(s)
-        Text(tr("音轨"),style=MaterialTheme.typography.titleMedium)
-        TrackList(s)
+        if(s.project.tracks.isNotEmpty()) {
+            Text(tr("音轨"),style=MaterialTheme.typography.titleMedium)
+            TrackList(s)
+        }
+        Spacer(Modifier.height(8.dp))
     }
 }
 
@@ -80,23 +113,6 @@ fun TrackList(s: Session) {
                 TextButton({ s.select(i); s.update(t.copy(mute=!t.mute)) }) { Text(if(t.mute)tr("已静音") else tr("静音")) }
                 TextButton({ s.select(i); s.update(t.copy(solo=!t.solo)) }) { Text(if(t.solo)tr("已独奏") else tr("独奏")) }
             }
-        }
-    }
-}
-
-@Composable
-fun Controls(s: Session) {
-    val duration=s.project.duration
-    if(duration>0) {
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-            Text(time(s.cursor),fontFamily=FontFamily.Monospace,color=MaterialTheme.colorScheme.primary)
-            Text(time(duration),fontFamily=FontFamily.Monospace)
-        }
-        Slider(s.cursor.toFloat()/duration, { s.pause(); s.cursor=(duration.toDouble()*it).roundToLong() })
-        Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically) {
-            TextButton({ s.pause(); s.cursor=s.range?.start ?: 0 }) { Text(tr("回到起点")) }
-            Button(s::toggle, enabled=s.busy.isEmpty()) { Text(if(s.playing) tr("暂停") else tr("播放")) }
-            FilterChip(s.loop,{ s.pause(); s.loop=!s.loop },label={ Text(tr("循环")) },modifier=Modifier.padding(start=10.dp))
         }
     }
 }

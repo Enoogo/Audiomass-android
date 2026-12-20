@@ -1,0 +1,6 @@
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="110dp" android:minHeight="48dp"
+    android:targetCellWidth="2" android:targetCellHeight="1"
+    android:resizeMode="horizontal" android:updatePeriodMillis="0"
+    android:initialLayout="@layout/record_action" android:previewLayout="@layout/record_action"
+    android:widgetCategory="home_screen" android:description="@string/widget_description"/>

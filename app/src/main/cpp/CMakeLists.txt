@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
-project(audiomass LANGUAGES C)
+project(audiomass LANGUAGES C CXX)
+set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_C_STANDARD 11)
 set(L "${AUDIO_DEPS}/lame")
 set(R "${AUDIO_DEPS}/rnnoise")
@@ -12,9 +13,11 @@ add_library(mp3lame SHARED ${LAME_FILES})
 target_include_directories(mp3lame PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${L}/include" "${L}/libmp3lame")
 target_compile_definitions(mp3lame PRIVATE HAVE_CONFIG_H LAME_LIBRARY_BUILD)
 target_link_libraries(mp3lame PRIVATE m)
-add_library(audiomass SHARED bridge.c
+add_library(audiomass SHARED bridge.c spectral.cpp
     "${R}/src/denoise.c" "${R}/src/rnn.c" "${R}/src/rnn_data.c"
     "${R}/src/rnn_reader.c" "${R}/src/pitch.c" "${R}/src/kiss_fft.c" "${R}/src/celt_lpc.c")
+set_source_files_properties(spectral.cpp PROPERTIES COMPILE_OPTIONS "-O2")
+target_include_directories(audiomass PRIVATE "${AUDIO_DEPS}/signalsmith-stretch" "${AUDIO_DEPS}/linear/include")
 target_include_directories(audiomass PRIVATE "${R}/include" "${R}/src" "${L}/include")
 target_link_libraries(audiomass PRIVATE mp3lame m)
 include(formats.cmake)

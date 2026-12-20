@@ -6,7 +6,8 @@ import kotlin.math.*
 data class EqBand(val frequency:Float,val gain:Float,val q:Float=1f,val type:Int=0)
 data class FxSettings(val bands:List<EqBand> = emptyList(),val ceiling:Float=-1f,
                       val endGain:Float=0f,val repeatCount:Int=1,val channel:Int=0,
-                      val knobs:Knobs=Knobs())
+                      val knobs:Knobs=Knobs(), val tuning:Tuning=Tuning(),
+                      val dynamics:Dynamics=Dynamics(), val hold:Int=4)
 data class Knobs(val attack:Float=5f,val release:Float=100f,val ratio:Float=4f,val knee:Float=6f,
                  val feedback:Float=.34f,val wet:Float=.45f,val time:Float=1.8f,val decay:Float=2f,
                  val points:List<Float> = emptyList()) {
@@ -50,6 +51,18 @@ fun studioEffect(dir:File,c:Clip,fx:Effect,value:Float,opts:FxSettings,cancel:()
                 }
             }
             when(fx) {
+                Effect.PHASER, Effect.CRUSH, Effect.MULTIBAND -> {
+                    val k = opts.knobs
+                    val processor = when (fx) {
+                        Effect.PHASER -> Phaser(value,k.feedback,k.wet)
+                        Effect.CRUSH -> Crusher(value.roundToInt(),opts.hold,k.wet)
+                        else -> Multiband(opts.dynamics,k.attack,k.release)
+                    }
+                    chunks { _,n ->
+                        processor.process(x,n)
+                        repeat(n) { dest.append(x[it*2],x[it*2+1]) }
+                    }
+                }
                 Effect.STRETCH -> stretch(c.length,value,opts.knobs.points.firstOrNull() ?: 40f,::read,dest,cancel)
                 Effect.LOOP -> {
                     val fade=frames(value/1000.0).coerceIn(1,max(1,c.length/3))

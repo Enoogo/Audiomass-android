@@ -5,6 +5,9 @@ import kotlin.math.*
 import kotlin.random.Random
 
 enum class Effect(private val caption: String,private val suffix: String="",val min: Float=0f,val max: Float=0f,val initial: Float=0f) {
+    CRUSH("降位失真","bit",2f,16f,8f), PHASER("移相器","Hz",.05f,8f,.45f), MULTIBAND("三段压缩"),
+    PITCH("独立变调","半音",-12f,12f,2f), TUNE("音高校正","%",0f,100f,85f),
+    SPECTRAL("频谱伸缩","倍",.5f,2f,1.2f),
     VOICE("语音降噪"), LUFS("响度归一化","LUFS",-36f,-5f,-14f), GRAPHIC("图示均衡"), PARAMETRIC("参数均衡"),
     STRETCH("保调变速","倍",.5f,2f,1.25f), LOOP("无缝循环","ms",5f,500f,50f),
     DECLICK("去咔嗒","阈值",.03f,.9f,.3f), REPAIR("接缝修复","阈值",.015f,.8f,.18f),

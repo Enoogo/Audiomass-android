@@ -1,4 +1,9 @@
 AudioMass Android
+Material Symbols Rounded • Copyright Google LLC, Apache License 2.0.
+https://github.com/google/material-design-icons • Selected outlines converted to Android vectors.
+Spectral processing uses Signalsmith Stretch 1.4.0 (a670068) and Signalsmith Linear 0.6.6 (7bb1c8f).
+Copyright Signalsmith Audio, MIT. See signalsmith-stretch-MIT.txt and linear-MIT.txt.
+https://github.com/Signalsmith-Audio/signalsmith-stretch • https://github.com/Signalsmith-Audio/linear
 MP3 encoding uses the unmodified LAME library, distributed as a separate shared object under the GNU Library General Public License v2.
 https://lame.sourceforge.io/ • https://github.com/lameproject/lame/tree/1f5cc9487284d5950343aa5d4f70de433468070a
 Speech denoising uses RNNoise v0.1.1 (BSD-3-Clause).

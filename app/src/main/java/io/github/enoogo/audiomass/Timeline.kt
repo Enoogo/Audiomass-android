@@ -26,7 +26,9 @@ import kotlinx.coroutines.*
 
 private data class WaveTile(val image:ImageBitmap,val start:Long,val span:Long)
 
-private suspend fun waveform(dir: File, t: Track, from: Long, width: Long, bins:Int, stereo:Boolean):WaveTile = withContext(Dispatchers.IO) {
+private val waveformDispatcher = Dispatchers.IO.limitedParallelism(2)
+
+private suspend fun waveform(dir: File, t: Track, from: Long, width: Long, bins:Int, stereo:Boolean):WaveTile = withContext(waveformDispatcher) {
     val points=FloatArray(bins*2)
     val dense=width>=bins*256L
     val stride=if(dense) 256 else 1
@@ -55,7 +57,7 @@ private suspend fun waveform(dir: File, t: Track, from: Long, width: Long, bins:
                     val x=max(pos,first)-first+(a-from)
                     val left=(x.toDouble()*bins/width).toInt().coerceIn(0,bins-1)
                     val right=((x+stride).toDouble()*bins/width).toInt().coerceIn(left+1,bins)
-                    val level=c.level(max(pos,first)-c.offset)
+                    val level=abs(c.level(max(pos,first)-c.offset))
                     val both=max(abs(l),abs(r))
                     val upper=if(stereo && (!dense || split))abs(l) else both
                     val lower=if(stereo && (!dense || split))abs(r) else both
@@ -196,6 +198,7 @@ fun Timeline(s: Session, i: Int, mode: String, tall: Boolean) {
                     scrolling?.cancel()
                     val dest=preview
                     if(dest!=null) s.guard { s.moveTo(destination,dest) }
+                    else if(mode=="选区" && s.zeroSnap && s.range!=null) s.snapZero()
                     preview=null
                 },onDragCancel={ scrolling?.cancel();preview=null }) { change,drag ->
                     change.consume()

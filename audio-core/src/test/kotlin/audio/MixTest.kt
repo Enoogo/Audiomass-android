@@ -24,6 +24,28 @@ class MixTest {
         val t=Track("x",listOf(Clip(3,Source("x",10),2,7,2)))
         assertArrayEquals(floatArrayOf(0f,0f,7f,7f,8f,8f,0f,0f),render(t),0f)
     }
+    @Test fun indexPreservesOverlapsOrderAndSeeks() {
+        val random = kotlin.random.Random(91)
+        val clips = List(300) { i ->
+            val length = if (i == 0) 3000L else random.nextLong(1,130)
+            Clip(i.toLong(),Source("a",length),i*10L,fadeIn=i%5L,fadeOut=i%7L,gain=random.nextFloat())
+        }
+        for (order in listOf(clips,clips.shuffled(random))) {
+            val mixer = Mixer(Project(listOf(Track("index",order))),reader)
+            val out = FloatArray(78)
+            repeat(1000) {
+                val start = random.nextLong(0,3200)
+                mixer.render(start,39,out)
+                repeat(39) { j ->
+                    val pos = start+j
+                    var expected = 0f
+                    for (c in order) if (pos >= c.start && pos < c.end) expected += .5f*c.level(pos-c.start)
+                    assertEquals(expected, out[2*j], 0f)
+                    assertEquals(expected, out[2*j+1], 0f)
+                }
+            }
+        }
+    }
     @Test fun longStart() {
         val pos=Int.MAX_VALUE.toLong()+50
         val t=Track("x",listOf(Clip(1,Source("a",4),pos)))

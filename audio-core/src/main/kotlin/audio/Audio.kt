@@ -112,10 +112,32 @@ class MixPlan(val project: Project) {
         project.tracks.indices.all { project.tracks[it].clips===other.tracks[it].clips }
 }
 
+/** Skip only clips proven to be outside the requested half-open interval.
+ * A long clip can overlap many short clips, so searching individual end times
+ * would miss it. Unsorted lanes retain their original summation order. */
+private class ClipIndex(private val clips: List<Clip>) {
+    val sorted = (1 until clips.size).all { clips[it-1].start <= clips[it].start }
+    private val ends = if (sorted && clips.size > 1) {
+        var last = 0L
+        LongArray(clips.size) { i -> max(last, clips[i].end).also { last=it } }
+    } else LongArray(0)
+
+    fun first(start: Long): Int {
+        var lo = 0
+        var hi = ends.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (ends[mid] <= start) lo = mid + 1 else hi = mid
+        }
+        return lo
+    }
+}
+
 class Mixer(val project: Project, private val reader: Reader) : Closeable {
     private val work = FloatArray(BLOCK*2)
     private val laneBuffer=FloatArray(BLOCK*2)
     private val fixed=MixPlan(project)
+    private val indexes = project.tracks.map { ClipIndex(it.clips) }
     private val peaks=FloatArray(project.tracks.size)
     fun takePeaks()=peaks.copyOf().also {peaks.fill(0f)}
     var live:MixPlan?=null
@@ -128,14 +150,23 @@ class Mixer(val project: Project, private val reader: Reader) : Closeable {
             val right=lane.right
             val target=if(live!=null)laneBuffer else out
             if(target===laneBuffer)target.fill(0f,0,n*2)
-            for (clip in lane.track.clips) {
+            val clips = lane.track.clips
+            val index = indexes[lane.index].takeIf { clips === project.tracks[lane.index].clips }
+            for (i in (index?.first(start) ?: 0) until clips.size) {
+                val clip = clips[i]
+                if (clip.start >= start+n && index?.sorted == true) break
                 val a = max(start,clip.start)
                 val b = min(start+n,clip.end)
                 if (a >= b) continue
                 val count = (b-a).toInt()
                 reader.read(clip.source,clip.offset+(a-clip.start),count,work)
                 var k = ((a-start)*2).toInt()
-                for (j in 0 until count) {
+                if (clip.fadeIn == 0L && clip.fadeOut == 0L) {
+                    for (j in 0 until count) {
+                        target[k++] += work[j*2]*clip.gain*left
+                        target[k++] += work[j*2+1]*clip.gain*right
+                    }
+                } else for (j in 0 until count) {
                     val gain = clip.level(a-clip.start+j)
                     target[k++] += work[j*2]*gain*left
                     target[k++] += work[j*2+1]*gain*right

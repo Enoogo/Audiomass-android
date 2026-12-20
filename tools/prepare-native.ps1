@@ -21,6 +21,8 @@ foreach($pkg in $packages) {
 
 # Full source trees for building the independent libsndfile shared library.
 foreach ($pkg in @(
+    @('signalsmith-stretch','Signalsmith-Audio/signalsmith-stretch','a670068d9aeb64913331d5cc29337b19a457a7df'),
+    @('linear','Signalsmith-Audio/linear','7bb1c8f36794d6980080ce817c91f8da8fe56a66'),
     @('sndfile-current','libsndfile/libsndfile','9d22c2a71d06a2d23c6c2e1bf55a4b806368f25a'),
     @('ogg','xiph/ogg','be05b13e98b048f0b5a0f5fa8ce514d56db5f822'),
     @('vorbis','xiph/vorbis','0657aee69dec8508a0011f47f3b69d7538e9d262'),

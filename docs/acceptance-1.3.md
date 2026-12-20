@@ -1,6 +1,6 @@
 # AudioMass Android 1.3.0 验收
 
-2026-12-17 · versionCode 4 · Android 8.0 及以上 · [中文说明](../../README.md) · [English](../../README.en.md)
+2026-12-17 · versionCode 4 · Android 8.0 及以上 · [中文说明](../README.md) · [English](../README.en.md)
 
 ## 能力对照
 

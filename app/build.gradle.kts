@@ -18,14 +18,14 @@ android {
         testInstrumentationRunner = "io.github.enoogo.audiomass.CodecCheck"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3.0"
+        versionCode = 5
+        versionName = "1.4.0"
         externalNativeBuild.cmake {
             arguments += "-DAUDIO_DEPS=" + depsRoot.invariantSeparatorsPath
         }
     }
     providers.gradleProperty("fixtureDir").orNull?.let { sourceSets["androidTest"].assets.srcDir(it) }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -66,6 +66,9 @@ val notices = tasks.register<Copy>("copyNotices") {
         from(depsRoot.resolve("$dir/$license")) { rename { "$lib.txt" } }
     }
     from(depsRoot.resolve("sndfile-current/src/GSM610/COPYRIGHT")) { rename { "gsm.txt" } }
+    for (lib in listOf("signalsmith-stretch", "linear")) {
+        from(depsRoot.resolve("$lib/LICENSE.txt")) { rename { "$lib-MIT.txt" } }
+    }
     from(rootDir) { include("LICENSE", "THIRD_PARTY_NOTICES.md", "NOTICE.md") }
     into(layout.buildDirectory.dir("generated/notices"))
 }
@@ -75,5 +78,5 @@ tasks.register<Copy>("deliverApk") {
     dependsOn("assembleRelease")
     from(layout.buildDirectory.dir("outputs/apk/release")) { include("app-release.apk") }
     into(providers.gradleProperty("deliveryDir").orElse(rootProject.layout.projectDirectory.dir("delivery").asFile.path))
-    rename { "AudioMass-Android-1.3.0.apk" }
+    rename { "AudioMass-Android-${android.defaultConfig.versionName}.apk" }
 }

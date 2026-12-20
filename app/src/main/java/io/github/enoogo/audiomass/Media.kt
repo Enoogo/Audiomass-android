@@ -31,10 +31,10 @@ enum class Format(val extension: String,val mime: String) {
 }
 data class Spec(val format: Format=Format.WAV,val channels: Int=2,val bits: Int=16,val dither: Boolean=false,
                 val quality: Int=192,val compression: Int=5,val selection: Boolean=false,
-                val rate:Int=RATE,val vbr:Int=6,val bigEndian:Boolean=false) {
+                val rate:Int=RATE,val vbr:Int=6,val bigEndian:Boolean=false,val integer32:Boolean=false) {
     // libsndfile major format and subtype codes from sndfile.h
     fun encoding():Int {
-        val sub=when(bits){16->2;24->3;32->6;else->error(tr("位深不支持"))}
+        val sub=when(bits){8->1;16->2;24->3;32->if(integer32)4 else 6;else->error(tr("位深不支持"))}
         return when(format) {
             Format.WAV -> 0x010000 or sub
             Format.AIFF -> 0x020000 or sub
@@ -49,6 +49,8 @@ data class Spec(val format: Format=Format.WAV,val channels: Int=2,val bits: Int=
         }
     }
 }
+
+internal fun Sd2.spec()=Spec(Format.PCM,channels,bits,rate=rate,bigEndian=true,integer32=bits==32)
 
 internal fun encode(file: File,spec: Spec,mixer: Mixer,span: Span,progress: (Long)->Unit) {
     val type=spec.format
@@ -146,7 +148,8 @@ fun Session.export(uri: Uri,spec: Spec,inputUri:Uri?=null,recordedTake:Source?=n
     val isolated=converted ?: recordedTake
     val p=if(isolated!=null) Project(listOf(Track("",listOf(Clip(1,isolated))))) else project.copy(view=ViewState(index,selected,cursor,range?.start ?: cursor,
         (timelineDp/seconds(visible)).toFloat(),laneHeight.toFloat()))
-    val span=if(spec.selection)range!! else Span(0,p.duration)
+    require(p.duration>0) { tr("请先打开音频") }
+    val span=if(spec.selection)requireNotNull(range) { tr("请先设置选区") } else Span(0,p.duration)
     withContext(Dispatchers.IO) {
         val job=coroutineContext.job
         var last=-1
@@ -188,6 +191,8 @@ fun Session.export(uri: Uri,spec: Spec,inputUri:Uri?=null,recordedTake:Source?=n
     status=bilingual("已导出 ${spec.format.extension.uppercase()}，可在项目页分享","Exported ${spec.format.extension.uppercase()}. Share it from Projects.")
 }
 
+private data class CaptureDisplay(val frames:Long, val peak:Float, val wave:FloatArray, val device:String)
+
 @SuppressLint("MissingPermission")
 fun Session.record() {
     if(busy.isNotEmpty() || recording) return
@@ -202,7 +207,17 @@ fun Session.record() {
     inputPeak=0f
     recordingWave=FloatArray(120)
     recorded=0
-    task(tr("麦克风录音")) {
+    task(tr("麦克风录音"),timeoutMs=null) {
+        val latest=kotlinx.coroutines.channels.Channel<CaptureDisplay>(kotlinx.coroutines.channels.Channel.CONFLATED)
+        // The capture thread must never wait for UI work.
+        val display=kotlinx.coroutines.CoroutineScope(currentCoroutineContext()).launch {
+            for (sample in latest) {
+                recorded=sample.frames
+                inputPeak=sample.peak
+                recordingWave=sample.wave
+                recordRoute=sample.device
+            }
+        }
         try {
             val result=withContext(Dispatchers.IO) {
                 var mic: AudioRecord?=null
@@ -228,20 +243,28 @@ fun Session.record() {
                         input.startRecording()
                         check(input.recordingState==AudioRecord.RECORDSTATE_RECORDING) { tr("无法开始录音") }
                         val wave=FloatArray(120)
+                        var label=""
                         var reads=0
                         var tick=0
                         var peak=0f
+                        var lastRead=android.os.SystemClock.elapsedRealtime()
                         while(recording) {
                             ensureActive()
-                            val n=input.read(block,0,block.size)
-                            check(n>0) { tr("录音已中断") }
+                            val n=input.read(block,0,block.size,AudioRecord.READ_NON_BLOCKING)
+                            check(n>=0) { tr("录音已中断") }
+                            val now=android.os.SystemClock.elapsedRealtime()
+                            if(n==0) {
+                                check(now-lastRead<3000) { bilingual("录音设备响应超时","Audio input stalled") }
+                                delay(4)
+                                continue
+                            }
+                            lastRead=now
                             if(reads++%16==0) {
                                 val route=input.routedDevice
                                 check(device==null || route?.id==device.id) {
                                     bilingual("系统未使用指定的麦克风","The selected input is unavailable")
                                 }
-                                val label="${route?.productName ?: ""} · ${input.sampleRate} Hz · $channels ch"
-                                launch(Dispatchers.Main){recordRoute=label}
+                                label="${route?.productName ?: ""} · ${input.sampleRate} Hz · $channels ch"
                             }
                             if(recordPaused)continue
                             for(i in 0..n-channels step channels) {
@@ -257,7 +280,7 @@ fun Session.record() {
                                 val snapshot=wave.copyOf()
                                 val level=peak
                                 peak=0f
-                                launch(Dispatchers.Main) { recorded=count;inputPeak=level;recordingWave=snapshot }
+                                latest.trySend(CaptureDisplay(count,level,snapshot,label))
                             }
                         }
                         ensureActive()
@@ -283,7 +306,11 @@ fun Session.record() {
             }
             range=null
             status=bilingual("已录制 ${time(result.length)}","Recorded ${time(result.length)}")
-        } finally { recording=false }
+        } finally {
+            latest.close()
+            display.cancel()
+            recording=false
+        }
     }
 }
 

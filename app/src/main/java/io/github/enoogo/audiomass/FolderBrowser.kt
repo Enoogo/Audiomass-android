@@ -21,9 +21,13 @@ fun FolderBrowser(s:Session) {
     val pick=rememberLauncherForActivityResult(OpenDocumentTree()) { uri ->
         if(uri!=null) {s.browserTree=uri;s.commandSheet="文件夹"}
     }
-    TextButton({
+    OutlinedButton({
         if(s.browserTree==null)pick.launch(null) else s.commandSheet="文件夹"
-    }) {Text(bilingual("浏览文件夹与试听","Browse & preview a folder"))}
+    },Modifier.fillMaxWidth()) {
+        Symbol(R.drawable.ms_folder_open)
+        Spacer(Modifier.width(8.dp))
+        Text(bilingual("浏览文件夹与试听","Browse & preview a folder"))
+    }
     val tree=s.browserTree ?: return
     if(s.commandSheet!="文件夹")return
     val root=remember(tree){Entry(Docs.getTreeDocumentId(tree),bilingual("根目录","Root"),true,0)}
@@ -42,6 +46,7 @@ fun FolderBrowser(s:Session) {
                     buildList {
                         while(rows.moveToNext()) {
                             ensureActive()
+                            check(size<10000) { bilingual("目录超过 10000 项，请选择子目录", "More than 10,000 entries. Choose a subfolder.") }
                             add(Entry(rows.getString(0),rows.getString(1).orEmpty(),
                                 rows.getString(2)==Doc.MIME_TYPE_DIR,rows.getLong(3)))
                         }
@@ -56,7 +61,10 @@ fun FolderBrowser(s:Session) {
     val matches=remember(files,query){files.orEmpty().filter {it.name.contains(query,true)}}
     ToolSheet(bilingual("文件浏览","Files"),{s.commandSheet=""}) {
         Tools {
-            TextButton({path=path.dropLast(1)},enabled=path.size>1){Text("↑  "+path.last().name)}
+            TextButton({path=path.dropLast(1)},enabled=path.size>1){
+                Symbol(R.drawable.ms_arrow_upward)
+                Text(path.last().name)
+            }
             TextButton({pick.launch(tree)}){Text(bilingual("切换文件夹","Change folder"))}
         }
         OutlinedTextField(query,{query=it},singleLine=true,label={Text(bilingual("搜索当前目录","Search this folder"))})
@@ -64,14 +72,19 @@ fun FolderBrowser(s:Session) {
         else {
             Tools {
                 Text("${matches.size}  ·  ${page+1} / ${maxOf(1,(matches.size+11)/12)}")
-                TextButton({page--;selected=null},enabled=page>0){Text("‹")}
-                TextButton({page++;selected=null},enabled=(page+1)*12<matches.size){Text("›")}
+                IconButton({page--;selected=null},enabled=page>0){
+                    Symbol(R.drawable.ms_skip_previous,bilingual("上一页","Previous page"))
+                }
+                IconButton({page++;selected=null},enabled=(page+1)*12<matches.size){
+                    Symbol(R.drawable.ms_skip_next,bilingual("下一页","Next page"))
+                }
             }
             matches.drop(page*12).take(12).forEach { item ->
                 TextButton({
                     if(item.folder)path=path+item else selected=if(selected==item)null else item
                 },Modifier.fillMaxWidth()) {
-                    Text((if(item.folder)"▸  " else "")+item.name,Modifier.weight(1f))
+                    Symbol(if(item.folder) R.drawable.ms_folder else R.drawable.ms_audio_file)
+                    Text(item.name,Modifier.weight(1f).padding(horizontal=6.dp))
                     if(!item.folder)Text("${item.bytes/1024} KiB",style=MaterialTheme.typography.labelSmall)
                 }
                 if(item==selected) {

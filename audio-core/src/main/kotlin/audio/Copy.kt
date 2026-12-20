@@ -4,6 +4,23 @@ package audio
 object Copy {
     @Volatile var english = false
     internal val translations=mapOf(
+        "片段属性" to "Clip properties",
+        "全选工程" to "Select project",
+        "跳到结尾" to "Go to end",
+        "视图设置" to "Display settings",
+        "性能统计" to "Performance",
+        "格式转换" to "Convert file",
+        "导入裸 PCM" to "Import raw PCM",
+        "工具" to "Tools",
+        "更多工具" to "More tools",
+        "自定义工具" to "Customize tools",
+        "降位失真" to "Bitcrusher",
+        "移相器" to "Phaser",
+        "三段压缩" to "Multiband compression",
+        "独立变调" to "Pitch shift",
+        "音高校正" to "Pitch correction",
+        "频谱伸缩" to "Spectral stretch",
+        "半音" to "semitones",
         "采样点" to "Sample editor",
         "声道矩阵" to "Stereo matrix",
         "合唱" to "Chorus",

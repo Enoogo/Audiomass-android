@@ -21,7 +21,9 @@ private fun DataInput.nameUtf()=String(ByteArray(readUnsignedByte()).also { read
 
 fun saveAmss(p: Project,dir: File,file: File,markers: ByteArray,checkCancel: ()->Unit) {
     val items=p.tracks.flatMapIndexed { i,t -> t.clips.map { i to it } }
-    val src=items.map { it.second.source }.distinct()
+    // v1 has no per-clip gain. Bake it into the exported copy, while still
+    // sharing buffers for clips which use the same source at the same gain.
+    val src=items.map { it.second.source to it.second.gain }.distinct()
     val indices=src.withIndex().associate { it.value to it.index }
     val ids=items.withIndex().associate { it.value.second.id to it.index }
     val links=items.mapIndexedNotNull { i,(track,c) ->
@@ -32,7 +34,7 @@ fun saveAmss(p: Project,dir: File,file: File,markers: ByteArray,checkCancel: ()-
     }
     val outgoing=links.map {it.first}.toSet()
     val incoming=links.map {it.second}.toSet()
-    require(p.tracks.size<=4096 && items.size<=65534 && markers.size<=65536)
+    require(p.tracks.size in 1..4096 && items.size<=65534 && markers.size<=65536)
     DataOutputStream(file.outputStream().buffered(65536)).use { out ->
         with(out) {
             writeInt(MAGIC);writeByte(0)
@@ -44,13 +46,14 @@ fun saveAmss(p: Project,dir: File,file: File,markers: ByteArray,checkCancel: ()-
                 writeByte((if(t.mute)1 else 0)+(if(t.solo)2 else 0)+(if(t.armed)4 else 0))
                 f(t.volume);f(t.pan);f(t.height);nameUtf(t.name)
             }
-            for((i,s) in src.withIndex()) {
+            for((i,entry) in src.withIndex()) {
+                val s=entry.first
                 require(s.length<=0xffffffffL)
                 writeByte(2);le32(RATE);le32(s.length.toInt());nameUtf("Audio ${i+1}")
             }
             for((i,item) in items.withIndex()) {
                 val (track,c)=item
-                le16(track);le16(indices.getValue(c.source))
+                le16(track);le16(indices.getValue(c.source to c.gain))
                 for(v in listOf(c.start,c.offset,c.offset+c.length,if(i in incoming)0L else c.fadeIn,if(i in outgoing)0L else c.fadeOut))
                     f(seconds(v).toFloat())
                 nameUtf(c.name.ifBlank {p.tracks[track].name})
@@ -58,14 +61,18 @@ fun saveAmss(p: Project,dir: File,file: File,markers: ByteArray,checkCancel: ()-
             for((a,b) in links){le16(a);le16(b)}
             while(size()%4!=0) writeByte(0)
             val x=FloatArray(BLOCK*2)
-            for(s in src) DiskReader(dir).use { reader ->
+            for((s,gain) in src) DiskReader(dir).use { reader ->
                 for(ch in 0..1) {
                     var pos=0L
                     while(pos<s.length) {
                         checkCancel()
                         val n=min(s.length-pos,BLOCK.toLong()).toInt()
                         reader.read(s,pos,n,x)
-                        for(j in 0 until n) f(x[j*2+ch])
+                        for(j in 0 until n) {
+                            val value=x[j*2+ch]*gain
+                            require(value.isFinite()) { tr("无效的音频样本") }
+                            f(value)
+                        }
                         pos+=n
                     }
                 }
@@ -91,7 +98,7 @@ fun loadAmss(file: File,dir: File,firstId: Long,checkCancel: ()->Unit): Pair<Pro
                 require(readInt()==MAGIC) { tr("不支持的工程版本") }
                 readUnsignedByte()
                 val nt=le16();val nc=le16();val na=le16();val nx=le16()
-                require(nt in 1..4096 && na in 1..65534 && nc in 1..65534)
+                require(nt in 1..4096 && na in 0..65534 && nc in 0..65534 && (nc==0 || na>0))
                 val selectedTrack=le16()
                 val selectedClip=le16()
                 val view=ViewState(if(selectedTrack<nt)selectedTrack else -1,if(selectedClip<nc)firstId+selectedClip else -1,
@@ -158,6 +165,7 @@ fun loadAmss(file: File,dir: File,firstId: Long,checkCancel: ()->Unit): Pair<Pro
                 var beats=4
                 var unit=4
                 while(length()-filePointer>=8) {
+                    checkCancel()
                     val type=readInt()
                     val arg=le32()
                     if(type==0x42504d00) bpm=Float.fromBits(arg).takeIf { it in 1f..999f } ?: 120f
@@ -178,7 +186,8 @@ fun loadAmss(file: File,dir: File,firstId: Long,checkCancel: ()->Unit): Pair<Pro
                 for((a,b) in xf) {
                     val (i,j)=if(clips[a].start<=clips[b].start)a to b else b to a
                     val overlap=clips[i].end-clips[j].start
-                    if(overlap>1) {
+                    if(items[i].track==items[j].track && clips[i].start<clips[j].start &&
+                        clips[i].end<clips[j].end && overlap>1) {
                         clips[i]=clips[i].copy(fadeOut=overlap-1,crossTo=clips[j].id)
                         clips[j]=clips[j].copy(fadeIn=overlap-1)
                     }

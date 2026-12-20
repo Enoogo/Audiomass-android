@@ -18,6 +18,7 @@ interface AudioEngine {
 }
 
 class AndroidEngine(private val context: Context, private val directory: File,private val analyzer:SpectrumFeed,
+                    private val metrics: Metrics=Metrics(),
                     private val meter:(FloatArray,FloatArray)->Unit) : AudioEngine {
     override suspend fun decode(uri: Uri): Source = withContext(Dispatchers.IO) {
         // Prefer full resolution PCM and lossless decoders. MP3/AAC and video go to Android.
@@ -39,7 +40,16 @@ class AndroidEngine(private val context: Context, private val directory: File,pr
                 val tmp=File.createTempFile("aiff",".tmp",context.cacheDir)
                 temporary=tmp
                 context.contentResolver.openInputStream(uri)!!.use { input ->
-                    tmp.outputStream().use { output -> input.copyTo(output) }
+                    tmp.outputStream().use { output ->
+                        val buf=ByteArray(65536)
+                        while(true) {
+                            ensureActive()
+                            val n=input.read(buf)
+                            if(n<0)break
+                            check(tmp.usableSpace>16777216) { tr("存储空间不足") }
+                            output.write(buf,0,n)
+                        }
+                    }
                 }
                 val job=coroutineContext.job
                 return@withContext readAiff(tmp,directory) { job.ensureActive() }
@@ -190,38 +200,61 @@ class AndroidEngine(private val context: Context, private val directory: File,pr
                         var cursor = range.start
                         var written = 0L
                         var last = -1L
+                        var underruns=0
+                        var stalledSince=0L
+                        var peakLeft=0f
+                        var peakRight=0f
                         track.play()
                         do {
                             ensureActive()
                             val n = min(512L,range.end-cursor).toInt()
                             mixer.live=live?.invoke()?.takeIf {it.project.tracks.size==project.tracks.size}
+                            val start=System.nanoTime()
                             mixer.render(cursor,n,block)
+                            val elapsed=System.nanoTime()-start
+                            val now=track.underrunCount
+                            metrics.render(elapsed,now-underruns)
+                            underruns=now
                             analyzer.offer(block,n)
-                            for (i in 0 until n*2) pcm[i]=(block[i].coerceIn(-1f,1f)*32767).roundToInt().toShort()
+                            for (i in 0 until n) {
+                                val left=block[2*i]
+                                val right=block[2*i+1]
+                                peakLeft=max(peakLeft,abs(left))
+                                peakRight=max(peakRight,abs(right))
+                                pcm[2*i]=(left.coerceIn(-1f,1f)*32767).roundToInt().toShort()
+                                pcm[2*i+1]=(right.coerceIn(-1f,1f)*32767).roundToInt().toShort()
+                            }
                             var k=0
                             while (k<n*2) {
                                 ensureActive()
-                                val sent = track.write(pcm,k,n*2-k,AudioTrack.WRITE_BLOCKING)
-                                check(sent>0) { tr("播放设备已断开") }
-                                k+=sent
+                                val sent=track.write(pcm,k,n*2-k,AudioTrack.WRITE_NON_BLOCKING)
+                                check(sent>=0) { tr("播放设备已断开") }
+                                if (sent==0) {
+                                    val time=android.os.SystemClock.elapsedRealtime()
+                                    if (stalledSince==0L) stalledSince=time
+                                    check(time-stalledSince<2000) { bilingual("播放设备写入超时","Audio output stalled") }
+                                    delay(3)
+                                } else {
+                                    stalledSince=0
+                                    k+=sent
+                                }
                             }
                             written+=n
                             cursor+=n
                             val head=track.playbackHeadPosition.toLong() and 0xffffffffL
                             if (head-last>=1200) {
                                 last=head
-                                var l=0f;var r=0f
-                                for(i in 0 until n) {
-                                    l=max(l,abs(block[2*i]));r=max(r,abs(block[2*i+1]))
-                                }
-                                meter(floatArrayOf(l,r),mixer.takePeaks())
+                                meter(floatArrayOf(peakLeft,peakRight),mixer.takePeaks())
+                                peakLeft=0f
+                                peakRight=0f
                                 position(range.start+head%range.length)
                             }
                             if (cursor==range.end && loop) cursor=range.start
                         } while (cursor<range.end)
-                        withTimeoutOrNull(2000) {
+                        check(withTimeoutOrNull(2000) {
                             while ((track.playbackHeadPosition.toLong() and 0xffffffffL)<written) delay(10)
-                        }
+                            true
+                        }==true) { bilingual("等待播放结束超时","Audio drain timed out") }
                         position(range.start)
                     }
                 } finally {

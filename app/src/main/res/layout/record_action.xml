@@ -1,0 +1,9 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/record_action" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:gravity="center" android:paddingHorizontal="8dp" android:orientation="horizontal"
+    android:background="@drawable/widget_surface" android:contentDescription="@string/widget_title">
+    <ImageView android:layout_width="28dp" android:layout_height="28dp" android:src="@drawable/ms_mic"
+        android:tint="#FF9CF3E0" android:importantForAccessibility="no"/>
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="6dp"
+        android:textSize="14sp" android:textColor="#FFFFFFFF" android:textStyle="bold" android:text="AudioMass"/>
+</LinearLayout>

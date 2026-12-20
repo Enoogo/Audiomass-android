@@ -1,0 +1,4 @@
+<resources>
+    <string name="widget_title">Quick recording</string>
+    <string name="widget_description">Start a separate AudioMass recording and save it as a draft.</string>
+</resources>

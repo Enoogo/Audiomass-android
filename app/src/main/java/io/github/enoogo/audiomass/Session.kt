@@ -24,9 +24,21 @@ fun time(value: Long): String {
 class Session(val app: Application) : AndroidViewModel(app) {
     val dir = File(app.filesDir,"sources").apply { mkdirs() }
     var singleClip=false
+    val preferences=app.getSharedPreferences("settings",0)
+    var dynamicColors by mutableStateOf(preferences.getBoolean("dynamic",false))
+    var toolLayout by mutableStateOf(ToolLayout.restore(defaultTools,preferences.getString("tools",null)))
+        private set
+    fun configure(layout:ToolLayout) {
+        toolLayout=layout
+        preferences.edit().putString("tools",layout.encode()).apply()
+    }
+
+    val metrics=Metrics()
     val analyzer=SpectrumFeed()
-    val engine: AudioEngine = AndroidEngine(app,dir,analyzer) { values,lanes ->
-        viewModelScope.launch(Dispatchers.Main.immediate) { levels=values;lanePeaks=lanes }
+    private data class Meters(val levels:FloatArray, val lanes:FloatArray)
+    @Volatile private var latest=Meters(FloatArray(2),FloatArray(0))
+    val engine: AudioEngine = AndroidEngine(app,dir,analyzer,metrics) { values,lanes ->
+        latest=Meters(values,lanes)
     }
     var recording by mutableStateOf(false)
     var recorded by mutableLongStateOf(0)
@@ -56,17 +68,19 @@ class Session(val app: Application) : AndroidViewModel(app) {
     var cursor by mutableLongStateOf(0)
     var range by mutableStateOf<Span?>(null)
     var loop by mutableStateOf(false)
-    var snap by mutableStateOf(false)
-    var follow by mutableStateOf(true)
-    var rulers by mutableStateOf(true)
-    var separators by mutableStateOf(true)
-    var laneHeight by mutableIntStateOf(100)
+    var snap by mutableStateOf(preferences.getBoolean("beatSnap",false))
+    var zeroSnap by mutableStateOf(preferences.getBoolean("zeroSnap",false))
+    var follow by mutableStateOf(preferences.getBoolean("follow",true))
+    var rulers by mutableStateOf(preferences.getBoolean("rulers",true))
+    var separators by mutableStateOf(preferences.getBoolean("separators",true))
+    var laneHeight by mutableIntStateOf(preferences.getInt("laneHeight",100).coerceIn(64,220))
     var timelineDp=360f
     var activePage by mutableStateOf("项目")
     var commandSheet by mutableStateOf("")
     var report by mutableStateOf<Report?>(null)
     var tagEdit by mutableStateOf<TagEdit?>(null)
-    var pendingExport=Spec()
+    internal val recovery=Recovery(this,viewModelScope)
+    internal var pendingExport: ExportRequest?=null
     var browserTree by mutableStateOf<Uri?>(null)
     var conversion by mutableStateOf<Uri?>(null)
     var independent=false
@@ -76,8 +90,13 @@ class Session(val app: Application) : AndroidViewModel(app) {
     var recordGain by mutableFloatStateOf(1f)
     var recordPaused by mutableStateOf(false)
     var recordRoute by mutableStateOf("")
-    var compact by mutableStateOf(false)
-    var stereoColors by mutableStateOf(true)
+    var compact by mutableStateOf(preferences.getBoolean("compact",false))
+    var stereoColors by mutableStateOf(preferences.getBoolean("stereo",true))
+    fun saveView() {
+        preferences.edit().putBoolean("compact",compact).putBoolean("stereo",stereoColors)
+            .putBoolean("follow",follow).putBoolean("rulers",rulers).putBoolean("separators",separators)
+            .putBoolean("beatSnap",snap).putInt("laneHeight",laneHeight).apply()
+    }
     var levels by mutableStateOf(floatArrayOf(0f,0f))
     fun grid(frame:Long):Long {
         if(!snap)return frame
@@ -105,15 +124,32 @@ class Session(val app: Application) : AndroidViewModel(app) {
         app.unregisterReceiver(noisy)
         super.onCleared()
     }
-    fun task(label: String, action: suspend ()->Unit) {
-        if (busy.isNotEmpty()) return
+    fun task(label: String, timeoutMs: Long? = 2*60*60*1000L, action: suspend ()->Unit) {
+        if (busy.isNotEmpty()) {
+            status=bilingual("请先完成或取消当前操作","Finish or cancel the current operation first")
+            return
+        }
         pause()
         busy=label
         work=viewModelScope.launch {
-            try { action() }
-            catch (e: CancellationException) { status=tr("操作已取消") }
-            catch (e: Exception) { status=e.message ?: tr("无法完成操作") }
-            finally { busy="" }
+            val start=android.os.SystemClock.elapsedRealtime()
+            var result=Metrics.Outcome.COMPLETE
+            try {
+                if (timeoutMs==null) action() else withTimeout(timeoutMs) { action() }
+            } catch (e: TimeoutCancellationException) {
+                result=Metrics.Outcome.TIMEOUT
+                status=bilingual("操作超时，请缩短选区或检查设备","Operation timed out. Check the device or shorten the selection.")
+            } catch (e: CancellationException) {
+                result=Metrics.Outcome.CANCELLED
+                status=tr("操作已取消")
+                throw e
+            } catch (e: Exception) {
+                result=Metrics.Outcome.FAILURE
+                status=e.message?.takeIf { it.isNotBlank() } ?: tr("无法完成操作")
+            } finally {
+                metrics.finish(result,android.os.SystemClock.elapsedRealtime()-start)
+                busy=""
+            }
         }
     }
     fun cancel() { work?.cancel() }
@@ -133,6 +169,7 @@ class Session(val app: Application) : AndroidViewModel(app) {
         cursor=min(cursor,value.duration)
         range=range?.takeIf { it.end<=value.duration }
         select(index,selected.takeIf { clip!=null })
+        recovery.schedule()
     }
     fun undo() {
         history.undo(project)?.let { commit(it,false); undoCount--; redoCount++ }
@@ -215,15 +252,25 @@ class Session(val app: Application) : AndroidViewModel(app) {
         player=viewModelScope.launch {
             try {
                 old?.join()
-                engine.play(snapshot,Span(begin,span.end),loop,{livePlan}) { frame ->
-                    viewModelScope.launch(Dispatchers.Main.immediate) {
+                val positions=kotlinx.coroutines.channels.Channel<Long>(kotlinx.coroutines.channels.Channel.CONFLATED)
+                val display=launch {
+                    for (frame in positions) {
                         if(token==generation) {
+                            val sample=latest
+                            levels=sample.levels
+                            lanePeaks=sample.lanes
                             cursor=frame
                             if(follow && frame !in viewStart until viewStart+visible) {
                                 viewStart=(frame-visible/5).coerceIn(0,max(0L,project.duration-visible))
                             }
                         }
                     }
+                }
+                try {
+                    engine.play(snapshot,Span(begin,span.end),loop,{livePlan}) { positions.trySend(it) }
+                } finally {
+                    positions.close()
+                    display.cancel()
                 }
                 if(token==generation) cursor=span.start
             } catch (_: CancellationException) {

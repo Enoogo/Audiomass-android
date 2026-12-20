@@ -2,7 +2,7 @@
 
 2026-12-16 · versionCode 3 · Android 8.0 及以上
 
-[上游审计](audit.md) · [上版验收和差异](acceptance-1.1.md) · [英文指南](../../README.en.md)
+[上游审计](audit.md) · [上版验收和差异](acceptance-1.1.md) · [英文指南](../README.en.md)
 
 ## 本次实现
 
