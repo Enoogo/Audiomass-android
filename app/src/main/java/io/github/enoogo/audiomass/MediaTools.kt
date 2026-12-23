@@ -65,7 +65,7 @@ fun Session.load(uri: Uri)=task(tr("导入多轨工程")) {
     status=tr("工程已打开")
 }
 
-private fun Session.renderFx(c:Clip,effect:Effect,value:Float,opts:FxSettings,job:Job):Source {
+internal fun Session.renderFx(c:Clip,effect:Effect,value:Float,opts:FxSettings,job:Job):Source {
     return when(effect) {
         Effect.SPECTRAL, Effect.PITCH, Effect.TUNE ->
             Spectral.render(dir,c,effect,value,opts.tuning) { job.ensureActive() }

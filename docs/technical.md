@@ -1,6 +1,6 @@
 # AudioMass Android 技术手册
 
-**1.6.0 · versionCode 7**　[用户指南](../README.md) · [验收数据与复现](acceptance-1.6.md) · [原生库构建与重新链接](native.md) · [上游源码行号索引](audit.md)
+**1.7.0 · versionCode 7**　[用户指南](../README.md) · [验收数据与复现](acceptance-1.6.md) · [原生库构建与重新链接](native.md) · [上游源码行号索引](audit.md)
 
 这份手册解释一个动作如何从屏幕传到音频文件、哪一步可以撤销、如何验证结果。上游以 [pkalogiros/AudioMass 的 production 提交 21f5ee1](https://github.com/pkalogiros/AudioMass/tree/21f5ee1362a47be6f0dbe6e4969a15e43d21b044) 为准。WaveEditor 以 [Sound-Base Audio 的功能表](https://sbaud.io/waveeditor-for-android-audio-editor-recorder/)、[开发者 USB 说明](https://sbaud.io/waveeditor-usb-microphone-support/)和 [Google Play 的 Pro 功能说明](https://play.google.com/store/apps/details?id=io.sbaud.wavstudio) 为准。公开资料能确定用户可以完成哪些任务，无法证明闭源实现采用的系数、预设、延迟、内部工程结构或与本应用逐样本等价。
 
@@ -382,6 +382,11 @@ flowchart TD
 5. VOC 只把 type 9/type 1 首段和 type 2 续块送入解码器，元数据块跳过。完整提交前失败或取消会删除半成品。
 6. 导入和录音重采样使用稀疏 Blackman-sinc 相位表。48 kHz 原样路径 bit exact，其他比例用固定环形缓冲。长时响度超过精确窗口后转入固定分辨率能量直方图。
 
-## 1.6.0 分轨导出
+## 1.7.0 分轨导出
 
 StemExport 为每条轨道建立单轨 Project，渲染从工程零点到工程总时长。它不应用 Solo 过滤，静音轨仍写成静音文件。DocumentsContract 只创建用户选择文件夹中的文档，失败时删除已创建的当前文件。文件名清洗危险字符并对大小写不敏感地添加序号。输出 WAV/FLAC 使用 16 位立体声，所有轨道共享工程总时长，确保在外部 DAW 中对齐。
+
+
+## 1.7.0 效果链
+
+EffectChain 按顺序调用现有 renderFx。每一步生成一个临时 Source，下一步只读取上一步的 Source。全部成功后用一次工程替换提交结果，并删除除最终 Source 外的中间 PCM/peaks 文件。任一步取消或失败时，finally 删除全部新文件，原 Clip、撤销栈和选区保持不变。当前效果链排除需要特殊 UI 状态的 RNNoise、频谱变调和音高校正；这些效果仍可从独立效果面板使用。

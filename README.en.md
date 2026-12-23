@@ -1,12 +1,12 @@
 # AudioMass for Android
 
-[Download the 1.6.0 APK](https://github.com/Enoogo/Audiomass-android/releases/download/v1.6.0/AudioMass-Android-1.6.0.apk) · [Release notes](https://github.com/Enoogo/Audiomass-android/releases/tag/v1.6.0) · [简体中文](README.md)
+[Download the 1.7.0 APK](https://github.com/Enoogo/Audiomass-android/releases/download/v1.7.0/AudioMass-Android-1.7.0.apk) · [Release notes](https://github.com/Enoogo/Audiomass-android/releases/tag/v1.7.0) · [简体中文](README.md)
 
 Record, edit, and mix audio on Android 8.0 or later. AudioMass runs locally on your phone. You can import a file from the web by pasting a direct HTTPS link.
 
 **Choose your language** from the menu in the upper-right corner. System default uses Simplified Chinese on devices set to Chinese and English elsewhere. Switching languages preserves your project, selection, and playhead position.
 
-## New in 1.6.0
+## New in 1.7.0
 
 - Save named drafts as an entire project, current track, selection mix, or clipboard copy.
 - Inspect source clips or the audible mix with peak frame, RMS, DC offset, clipping count and channel correlation.
@@ -24,6 +24,8 @@ Record, edit, and mix audio on Android 8.0 or later. AudioMass runs locally on y
 - **Tools → More tools → Performance** shows recent read and mix times, underruns and task results locally. The [technical manual](docs/technical.md) explains the tests and limitations.
 
 **Export stems.** Open Tools → More tools → Export stems to render each track as a time-aligned WAV or FLAC file. Muted tracks still produce silent files and duplicate names receive a numeric suffix.
+
+**Effect chain.** Open Tools → Effect chain to sequence gain, EQ, compression, delay, reverb, channel and direction processing. The chain renders to temporary sources and commits once, so cancelling leaves the original clip unchanged.
 
 ## Working with files
 

@@ -6,6 +6,7 @@ object Copy {
     internal val translations=mapOf(
         "声道与峰值" to "Channels & peaks",
         "分轨导出" to "Export stems",
+        "效果链" to "Effect chain",
         "上一位置" to "Previous boundary",
         "下一位置" to "Next boundary",
         "片段属性" to "Clip properties",

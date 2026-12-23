@@ -2,7 +2,7 @@
 
 在手机上剪掉访谈里的口误、给旁白配乐，或从视频里截取一段声音。AudioMass 支持前台录音、多轨编排、42 种片段效果和 11 种音频导出格式。剪辑、混音和语音降噪都能在本机完成。
 
-**1.6.0 · Android 8.0 及以上**　[下载 APK](https://github.com/Enoogo/Audiomass-android/releases/download/v1.6.0/AudioMass-Android-1.6.0.apk) · [版本说明](https://github.com/Enoogo/Audiomass-android/releases/tag/v1.6.0) · [技术手册与逐项对照](docs/technical.md) · [English](README.en.md)
+**1.7.0 · Android 8.0 及以上**　[下载 APK](https://github.com/Enoogo/Audiomass-android/releases/download/v1.7.0/AudioMass-Android-1.7.0.apk) · [版本说明](https://github.com/Enoogo/Audiomass-android/releases/tag/v1.7.0) · [技术手册与逐项对照](docs/technical.md) · [English](README.en.md)
 
 <p align=center>
   <a href=Pictures/selection.png><img src=Pictures/selection.png width=31% alt=多轨页选中旋律的第2至6秒，两轨显示同一时间范围></a>
@@ -73,7 +73,7 @@
 
 **颜色与关于页。** 手机切到深色模式，应用会随之切换。Android 12 及以上可在右上角设置中启用“动态配色”。点左上角 **AudioMass**，可以核对版本号、作者、许可证和原作，也可以直接打开 GitHub 仓库。许可与致谢可离线查看。
 
-## 1.6.0 的新增工作流
+## 1.7.0 的新增工作流
 
 **选区混音草稿。** 点“工具 → 保存草稿”，可以选择整个工程、当前轨道、选区混音或剪贴板。选区混音只渲染范围内的可听轨道，保留淡化和推子效果。
 
@@ -88,6 +88,8 @@
 **工作文件清理。** 项目页底部的检查会保护当前工程、撤销历史、草稿、剪贴板和独立录音，只列出未被引用的 UUID 工作文件。外部原文件不会被删除。
 
 **分轨导出。** “工具 → 更多工具 → 分轨导出”把每条音轨分别写成 WAV 或 FLAC。每个文件从工程零点开始，保留静音、轨道音量和时间位置，便于导入其他软件对齐。重复轨名会自动加序号。
+
+**效果链。** “工具 → 效果链”可以按顺序添加增益、均衡、压缩、延迟、混响、声道和方向处理。所有步骤在临时文件中串行渲染，最后只提交一次，取消时当前片段不改变。
 
 ## 导入与转换
 
@@ -424,7 +426,7 @@
 
 AudioMass Android 参考 [AudioMass](https://github.com/pkalogiros/audiomass) 的功能设计，以 Kotlin、Jetpack Compose 和 Material 3 实现。界面、录音与系统文件交互在 [app](app/)，编辑模型、混音、分析和工程格式在 [audio-core](audio-core/)。本地文件可离线编辑，从网址或系统云盘导入时可能需要联网。
 
-本页截图来自 Android 15（API 35）模拟器上的 1.6.0，使用中文界面和内置双轨示例。模拟器未接入真实麦克风，录音图仅用于说明控件。设备编解码器、输入设备和系统文件选择器可能不同。更多测试条件见 [1.6.0 验收报告](docs/acceptance-1.6.md)。
+本页截图来自 Android 15（API 35）模拟器上的 1.7.0，使用中文界面和内置双轨示例。模拟器未接入真实麦克风，录音图仅用于说明控件。设备编解码器、输入设备和系统文件选择器可能不同。更多测试条件见 [1.7.0 验收报告](docs/acceptance-1.6.md)。
 
 <details>
 <summary>从源码构建与签名</summary>
@@ -443,4 +445,4 @@ gradle :audio-core:test :app:assembleDebug -PaudioDeps=D:/AndroidDevelopment/Aud
 - [技术手册、设计过程、算法与逐项对照](docs/technical.md) · Android 实现 © 2026 Enoogo
 - [上游功能审计](docs/audit.md) · [Android 架构和依赖](docs/architecture.md)
 - [AudioMass MIT 许可与版权](LICENSE) · Copyright (c) 2018-present Pantelis Kalogiros
-- [上游第三方声明](THIRD_PARTY_NOTICES.md) · [Android 组件许可](NOTICE.md)。原生组件包括 LAME、RNNoise、libsndfile、libogg、Vorbis、Opus、FLAC、Signalsmith Stretch 和 Linear，对应源码包及许可见[发布页](https://github.com/Enoogo/Audiomass-android/releases/tag/v1.6.0)。
+- [上游第三方声明](THIRD_PARTY_NOTICES.md) · [Android 组件许可](NOTICE.md)。原生组件包括 LAME、RNNoise、libsndfile、libogg、Vorbis、Opus、FLAC、Signalsmith Stretch 和 Linear，对应源码包及许可见[发布页](https://github.com/Enoogo/Audiomass-android/releases/tag/v1.7.0)。

@@ -220,6 +220,7 @@ fun StudioPanels(s:Session) {
     }
     when(sheet) {
         "分轨导出" -> StemsPanel(s,close)
+        "效果链" -> ChainSheet(s,close)
         "保存草稿" -> SaveDraftDialog(s,close=close)
         "片段属性" -> ClipInspector(s,close)
         "声道与峰值" -> ChannelPanel(s,close)
