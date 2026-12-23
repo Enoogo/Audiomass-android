@@ -60,6 +60,7 @@ internal val tools = buildList {
     add(Tool("addMarker","加标记",IconId.ms_bookmark_add))
     add(Tool("end","跳到结尾",IconId.ms_skip_next))
     add(Tool("stats","性能统计",IconId.ms_speed))
+    add(Tool("stems","分轨导出",IconId.ms_library_music))
     Effect.entries.forEach { add(Tool("fx-"+it.name,"",IconId.ms_auto_fix_high,fx=it)) }
 }.associateBy { it.id }
 
@@ -129,7 +130,7 @@ internal fun Session.runEditorTool(tool: Tool) = guard {
             commandSheet=tool.name
         }
         "cut","copy","paste","split","delete","duplicate","move","crop","crossfade","addMarker" -> command(tool.name)
-        "edit","mix","markers","view","tempo","record","live","stats","draft" -> commandSheet=tool.name
+        "edit","mix","markers","view","tempo","record","live","stats","draft","stems" -> commandSheet=tool.name
         else -> error(bilingual("未知工具","Unknown tool")+": "+tool.id)
     }
 }
