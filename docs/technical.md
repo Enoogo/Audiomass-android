@@ -1,6 +1,6 @@
 # AudioMass Android 技术手册
 
-**1.6.0 · versionCode 7**　[用户指南](../README.md) · [验收数据与复现](acceptance-1.5.md) · [原生库构建与重新链接](native.md) · [上游源码行号索引](audit.md)
+**1.6.0 · versionCode 7**　[用户指南](../README.md) · [验收数据与复现](acceptance-1.6.md) · [原生库构建与重新链接](native.md) · [上游源码行号索引](audit.md)
 
 这份手册解释一个动作如何从屏幕传到音频文件、哪一步可以撤销、如何验证结果。上游以 [pkalogiros/AudioMass 的 production 提交 21f5ee1](https://github.com/pkalogiros/AudioMass/tree/21f5ee1362a47be6f0dbe6e4969a15e43d21b044) 为准。WaveEditor 以 [Sound-Base Audio 的功能表](https://sbaud.io/waveeditor-for-android-audio-editor-recorder/)、[开发者 USB 说明](https://sbaud.io/waveeditor-usb-microphone-support/)和 [Google Play 的 Pro 功能说明](https://play.google.com/store/apps/details?id=io.sbaud.wavstudio) 为准。公开资料能确定用户可以完成哪些任务，无法证明闭源实现采用的系数、预设、延迟、内部工程结构或与本应用逐样本等价。
 

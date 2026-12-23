@@ -424,7 +424,7 @@
 
 AudioMass Android 参考 [AudioMass](https://github.com/pkalogiros/audiomass) 的功能设计，以 Kotlin、Jetpack Compose 和 Material 3 实现。界面、录音与系统文件交互在 [app](app/)，编辑模型、混音、分析和工程格式在 [audio-core](audio-core/)。本地文件可离线编辑，从网址或系统云盘导入时可能需要联网。
 
-本页截图来自 Android 15（API 35）模拟器上的 1.6.0，使用中文界面和内置双轨示例。模拟器未接入真实麦克风，录音图仅用于说明控件。设备编解码器、输入设备和系统文件选择器可能不同。更多测试条件见 [1.6.0 验收报告](docs/acceptance-1.5.md)。
+本页截图来自 Android 15（API 35）模拟器上的 1.6.0，使用中文界面和内置双轨示例。模拟器未接入真实麦克风，录音图仅用于说明控件。设备编解码器、输入设备和系统文件选择器可能不同。更多测试条件见 [1.6.0 验收报告](docs/acceptance-1.6.md)。
 
 <details>
 <summary>从源码构建与签名</summary>
