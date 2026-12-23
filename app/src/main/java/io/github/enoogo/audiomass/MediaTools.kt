@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import audio.*
 import java.io.File
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.withLock
 import org.json.*
 import kotlin.math.*
 
@@ -64,50 +65,72 @@ fun Session.load(uri: Uri)=task(tr("导入多轨工程")) {
     status=tr("工程已打开")
 }
 
-fun Session.applyFx(effect: Effect,value: Float,preview: Boolean,opts: FxSettings=FxSettings()) = task(if(preview)tr("效果试听") else tr("正在应用效果")) {
+private fun Session.renderFx(c:Clip,effect:Effect,value:Float,opts:FxSettings,job:Job):Source {
+    return when(effect) {
+        Effect.SPECTRAL, Effect.PITCH, Effect.TUNE ->
+            Spectral.render(dir,c,effect,value,opts.tuning) { job.ensureActive() }
+        Effect.VOICE -> NativeAudio.voice(dir,c) { job.ensureActive() }
+        Effect.PHASER, Effect.CRUSH, Effect.MULTIBAND,
+        Effect.GRAPHIC, Effect.PARAMETRIC, Effect.LUFS, Effect.STRETCH, Effect.SILENCE, Effect.LOOP,
+        Effect.DECLICK, Effect.REPAIR, Effect.AUTOMATE, Effect.LEFT, Effect.RIGHT ->
+            studioEffect(dir,c,effect,value,opts) { job.ensureActive() }
+        else -> processClip(dir,c,effect,value,opts.knobs) { job.ensureActive() }
+    }
+}
+
+private val previewLock=kotlinx.coroutines.sync.Mutex()
+
+/** Serialize previews, including cleanup when a new slider value arrives. */
+internal suspend fun Session.audition(fx:Effect,value:Float,opts:FxSettings,dry:Boolean,ready:()->Unit) {
+    val part=piece()
+    val c=part.slice(part.start,part.start+min(part.length,8L*RATE))
+    previewLock.withLock {
+        var temporary:Source?=null
+        try {
+            val material=if(dry) c else {
+                withContext(Dispatchers.IO) {
+                    temporary=renderFx(c,fx,value,opts,coroutineContext.job)
+                }
+                val rendered=checkNotNull(temporary)
+                c.copy(source=rendered,offset=0,length=rendered.length)
+            }
+            val tmp=Project(listOf(Track(tr("试听"),listOf(material.copy(start=0)))))
+            ready()
+            engine.play(tmp,Span(0,material.length),false) {}
+        } finally {
+            temporary?.let { source ->
+                withContext(NonCancellable+Dispatchers.IO) {
+                    File(dir,source.id+".pcm").delete()
+                    File(dir,source.id+".peaks").delete()
+                }
+            }
+        }
+    }
+}
+
+fun Session.applyFx(effect: Effect,value: Float,opts: FxSettings=FxSettings()) = task(tr("正在应用效果")) {
     val orig=clip ?: error(tr("请先选择片段"))
     val t=track!!
-    val part=piece()
-    val c=if(preview) part.copy(length=min(part.length,8L*RATE)) else part
-    val source=withContext(Dispatchers.IO) {
-        val job=coroutineContext.job
-        when(effect) {
-            Effect.SPECTRAL, Effect.PITCH, Effect.TUNE ->
-                Spectral.render(dir,c,effect,value,opts.tuning) { job.ensureActive() }
-            Effect.VOICE -> NativeAudio.voice(dir,c) { job.ensureActive() }
-            Effect.PHASER, Effect.CRUSH, Effect.MULTIBAND,
-            Effect.GRAPHIC, Effect.PARAMETRIC, Effect.LUFS, Effect.STRETCH, Effect.SILENCE, Effect.LOOP,
-            Effect.DECLICK, Effect.REPAIR, Effect.AUTOMATE, Effect.LEFT, Effect.RIGHT ->
-                studioEffect(dir,c,effect,value,opts) { job.ensureActive() }
-            else -> processClip(dir,c,effect,value,opts.knobs) { job.ensureActive() }
-        }
+    val c=piece()
+    val source=previewLock.withLock {
+        withContext(Dispatchers.IO) { renderFx(c,effect,value,opts,coroutineContext.job) }
     }
     val result=Clip(id(),source,c.start,fadeIn=c.fadeIn,fadeOut=c.fadeOut,gain=c.gain,name=c.name)
-    if(preview) {
-        try {
-            val tmp=Project(listOf(Track(tr("试听"),listOf(result.copy(start=0)))))
-            engine.play(tmp,Span(0,source.length),false) {}
-        } finally {
-            File(dir,source.id+".pcm").delete()
-            File(dir,source.id+".peaks").delete()
-        }
-    } else {
-        val delta=result.length-c.length
-        val items=mutableListOf<Clip>()
-        for(item in t.clips) {
-            if(item==orig) {
-                if(c.start>orig.start) items+=orig.slice(orig.start,c.start)
-                items+=result
-                if(c.end<orig.end)items+=orig.slice(c.end,orig.end,id()).copy(start=result.end)
-            } else if(item.start>=c.end) items+=item.copy(start=item.start+delta)
-            else items+=item
-        }
-        update(t.copy(clips=items))
-        select(index,result.id)
-        range=Span(result.start,result.end)
-        cursor=result.start
-        status=bilingual("已应用${effect.title}，可撤销","Applied: ${effect.title}. Tap Undo to revert.")
+    val delta=result.length-c.length
+    val items=mutableListOf<Clip>()
+    for(item in t.clips) {
+        if(item==orig) {
+            if(c.start>orig.start) items+=orig.slice(orig.start,c.start)
+            items+=result
+            if(c.end<orig.end)items+=orig.slice(c.end,orig.end,id()).copy(start=result.end)
+        } else if(item.start>=c.end) items+=item.copy(start=item.start+delta)
+        else items+=item
     }
+    update(t.copy(clips=items))
+    select(index,result.id)
+    range=Span(result.start,result.end)
+    cursor=result.start
+    status=bilingual("已应用${effect.title}，可撤销","Applied: ${effect.title}. Tap Undo to revert.")
 }
 
 fun Session.measure() = task(tr("正在计算响度与频谱")) {
@@ -331,6 +354,18 @@ private fun RecorderPanel(s:Session,start:()->Unit) {
     val close={s.commandSheet=""}
     ToolSheet(tr("录音"),close) {
         ToggleRow(bilingual("独立录音 · 另存草稿","Separate recording · save draft"),separate){separate=it}
+        if(!separate && s.cursor<s.project.duration) {
+            ToggleRow(bilingual("边听伴奏边录音","Play backing tracks while recording"),s.backing){s.backing=it}
+            if(s.backing) {
+                Text(bilingual("从指针播放其他可听轨道，建议戴耳机。提前补偿只裁去录入开头，不移动原轨。",
+                    "Other audible tracks play from the cursor. Use headphones. Compensation trims the start of the take only."),
+                    style=MaterialTheme.typography.bodySmall)
+                Adjust(bilingual("伴奏音量","Backing gain"),s.monitorGain,0f..1f){s.monitorGain=it}
+                Text(bilingual("提前补偿 ${s.compensationMs} ms","Latency trim ${s.compensationMs} ms"))
+                Slider(s.compensationMs.toFloat(),{s.compensationMs=it.roundToInt()},valueRange=0f..500f,
+                    onValueChangeFinished={s.preferences.edit().putInt("compensation",s.compensationMs).apply()})
+            }
+        }
         Text(bilingual("输入设备 · 连接 USB 麦克风后重新打开","Input · reopen after connecting a USB mic"))
         FilterChip(s.recordDevice==0,{s.recordDevice=0},{Text(bilingual("跟随系统","System default"))})
         for(device in devices) {

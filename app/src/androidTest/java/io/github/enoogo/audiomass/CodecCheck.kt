@@ -67,7 +67,15 @@ class CodecCheck:Instrumentation() {
                     val buf=FloatArray(2*BLOCK)
                     DiskReader(dir).use { it.read(src,12000,BLOCK,buf) }
                     val crossings=(2 until 2*BLOCK step 2).count {buf[it-2]<=0 && buf[it]>0}
-                    check(abs(src.length-RATE)<5000 && crossings in 17..20)
+                    val allowed=(if(name=="test.voc") 17..22 else 17..20)
+                    check(abs(src.length-RATE)<5000 && crossings in allowed) {
+                        "Expected a 440 Hz tone, found $crossings crossings in $BLOCK samples and ${src.length} frames"
+                    }
+                    if(name=="test.voc") {
+                        check(src.length==RATE.toLong()) { "VOC block headers leaked into PCM" }
+                        val maxDelta=(2 until 2*BLOCK step 2).maxOf { abs(buf[it]-buf[it-2]) }
+                        check(maxDelta<.01f) { "VOC discontinuity: $maxDelta" }
+                    }
                     results.putString(name,"OK  ${src.length} frames")
                 } catch(t:Throwable) {
                     passed=false

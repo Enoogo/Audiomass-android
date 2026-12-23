@@ -1,12 +1,19 @@
 # AudioMass for Android
 
-[Download the 1.4.0 APK](https://github.com/Enoogo/Audiomass-android/releases/download/v1.4.0/AudioMass-Android-1.4.0.apk) · [Release notes](https://github.com/Enoogo/Audiomass-android/releases/tag/v1.4.0) · [简体中文](README.md)
+[Download the 1.5.0 APK](https://github.com/Enoogo/Audiomass-android/releases/download/v1.5.0/AudioMass-Android-1.5.0.apk) · [Release notes](https://github.com/Enoogo/Audiomass-android/releases/tag/v1.5.0) · [简体中文](README.md)
 
 Record, edit, and mix audio on Android 8.0 or later. AudioMass runs locally on your phone. You can import a file from the web by pasting a direct HTTPS link.
 
 **Choose your language** from the menu in the upper-right corner. System default uses Simplified Chinese on devices set to Chinese and English elsewhere. Switching languages preserves your project, selection, and playhead position.
 
-## New in 1.4.0
+## New in 1.5.0
+
+- Save named drafts as an entire project, current track, selection mix, or clipboard copy.
+- Inspect source clips or the audible mix with peak frame, RMS, DC offset, clipping count and channel correlation.
+- Choose clock, seconds, frames or bars for the timeline ruler. Exact range entry accepts clock time and a frame suffix such as `96000f`.
+- Record a new track while hearing other audible tracks, with backing gain and latency compensation. The armed track is excluded from the backing mix.
+- Compare an effect preview with the original selection. Parameter changes restart the short preview and temporary renders are cleaned up on exit.
+- Check unreferenced application working files. Cleanup protects the current project, undo history, drafts, clipboard and take.
 
 - Tap **AudioMass** at the top left for the version, MIT license, contributor notices and repository links. The settings button switches languages and optionally uses dynamic colors on Android 12+.
 - **Tools → Customize tools** lets you assign a command or individual effect to the toolbar, Tools, or More tools. Move it with the arrows. Changes survive restarts and language switches. Search across all three levels in Tools.

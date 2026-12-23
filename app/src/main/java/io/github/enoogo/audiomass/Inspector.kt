@@ -112,10 +112,11 @@ internal fun StatsPanel(s:Session,close:()->Unit) {
 }
 
 @Composable
-internal fun SaveDraftDialog(s:Session,close:()->Unit) {
-    var name by remember { mutableStateOf(tr("我的工程")) }
+internal fun SaveDraftDialog(s:Session,initial:String=tr("我的工程"),close:()->Unit) {
+    var name by remember { mutableStateOf(initial) }
+    var kind by remember { mutableStateOf(DraftKind.PROJECT) }
     AlertDialog(onDismissRequest=close,title={Text(tr("保存草稿"))},
-        text={ OutlinedTextField(name,{name=it.take(50)},label={Text(tr("草稿名称"))},singleLine=true) },
-        confirmButton={Button({close();s.saveDraft(name)}) {Text(tr("保存"))}},
+        text={ DraftForm(s,name,{name=it.take(50)},kind){kind=it} },
+        confirmButton={Button({close();s.saveDraft(name,kind)}) {Text(tr("保存"))}},
         dismissButton={TextButton(close) {Text(tr("取消"))}})
 }

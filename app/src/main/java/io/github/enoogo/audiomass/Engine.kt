@@ -23,6 +23,9 @@ class AndroidEngine(private val context: Context, private val directory: File,pr
     override suspend fun decode(uri: Uri): Source = withContext(Dispatchers.IO) {
         // Prefer full resolution PCM and lossless decoders. MP3/AAC and video go to Android.
         val job=coroutineContext.job
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            readVoc(stream,directory){job.ensureActive()}?.let { return@withContext it }
+        }
         runCatching { context.contentResolver.openFileDescriptor(uri,"r") }.getOrNull()?.use { fd ->
             NativeAudio.readSound(fd.fd,directory,null){job.ensureActive()}?.let { return@withContext it }
         }

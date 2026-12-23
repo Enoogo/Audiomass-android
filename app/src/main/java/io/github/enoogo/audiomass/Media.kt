@@ -198,6 +198,10 @@ fun Session.record() {
     if(busy.isNotEmpty() || recording) return
     val armed=project.tracks.indexOfFirst { it.armed }
     val start=cursor
+    val cue=if(!independent && backing && start<project.duration)
+        project.backingMix(armed,monitorGain) else null
+    val trim=if(cue==null)0 else compensationMs
+    cueMessage=if(cue==null) "" else bilingual("正在播放伴奏","Playing backing tracks")
     recordPaused=false
     recordRoute=""
     val channels=if(recordStereo)2 else 1
@@ -222,21 +226,27 @@ fun Session.record() {
             val result=withContext(Dispatchers.IO) {
                 var mic: AudioRecord?=null
                 try {
-                    for(rate in listOf(RATE,44100)) {
+                    val selectedDevice=if(recordDevice==0)null else app.getSystemService(AudioManager::class.java)
+                        .getDevices(AudioManager.GET_DEVICES_INPUTS).firstOrNull { it.id==recordDevice }
+                        ?: error(bilingual("输入设备已断开","Input disconnected"))
+                    val suggested=(selectedDevice?.sampleRates ?: intArrayOf()).filter { it in 8000..192000 }
+                    val rates=(listOf(RATE,44100).filter { suggested.isEmpty() || it in suggested }+
+                        suggested.sortedBy { abs(it-RATE) }+listOf(RATE,44100)).distinct()
+                    for(rate in rates) {
                         val n=AudioRecord.getMinBufferSize(rate,mask,AudioFormat.ENCODING_PCM_16BIT)
                         if(n<=0) continue
                         val r=runCatching {
                             AudioRecord(MediaRecorder.AudioSource.MIC,rate,mask,
                                 AudioFormat.ENCODING_PCM_16BIT,max(n*2,8192))
                         }.getOrNull() ?: continue
-                        if(r.state==AudioRecord.STATE_INITIALIZED) { mic=r;break }
+                        if(r.state==AudioRecord.STATE_INITIALIZED && (selectedDevice==null || r.setPreferredDevice(selectedDevice))) {
+                            mic=r
+                            break
+                        }
                         r.release()
                     }
                     val input=mic ?: error(tr("麦克风不可用"))
-                    val device=if(recordDevice==0)null else app.getSystemService(AudioManager::class.java)
-                        .getDevices(AudioManager.GET_DEVICES_INPUTS).firstOrNull {it.id==recordDevice}
-                        ?: error(bilingual("输入设备已断开","Input disconnected"))
-                    if(device!=null) check(input.setPreferredDevice(device)){tr("麦克风不可用")}
+                    val device=selectedDevice
                     StoreWriter(dir).use { out ->
                         val conversion=Resampler(input.sampleRate,out::append)
                         val block=ShortArray(1024)
@@ -248,8 +258,27 @@ fun Session.record() {
                         var tick=0
                         var peak=0f
                         var lastRead=android.os.SystemClock.elapsedRealtime()
+                        var monitor:Job?=null
+                        var waiting=true
+                        try {
                         while(recording) {
                             ensureActive()
+                            if(cue!=null && recordPaused!=waiting) {
+                                waiting=recordPaused
+                                monitor?.cancelAndJoin()
+                                val at=start+out.count
+                                if(!waiting && at<cue.duration) monitor=launch {
+                                    try {
+                                        engine.play(cue,Span(at,cue.duration),false) {}
+                                        withContext(Dispatchers.Main) { cueMessage=bilingual("伴奏结束，继续录音","Backing finished. Still recording.") }
+                                    } catch(e:CancellationException) { throw e }
+                                    catch(e:Exception) {
+                                        withContext(Dispatchers.Main) {
+                                            cueMessage=bilingual("伴奏已停止，录音仍在继续","Backing stopped. Still recording.")
+                                        }
+                                    }
+                                }
+                            }
                             val n=input.read(block,0,block.size,AudioRecord.READ_NON_BLOCKING)
                             check(n>=0) { tr("录音已中断") }
                             val now=android.os.SystemClock.elapsedRealtime()
@@ -283,6 +312,7 @@ fun Session.record() {
                                 latest.trySend(CaptureDisplay(count,level,snapshot,label))
                             }
                         }
+                        } finally { monitor?.cancel() }
                         ensureActive()
                         input.stop();conversion.finish();out.commit()
                     }
@@ -295,7 +325,7 @@ fun Session.record() {
                 commandSheet="导出"
                 return@task
             }
-            val item=Clip(id(),result,start)
+            val item=result.recordedClip(id(),start,trim)
             if(armed<0) {
                 commit(project.copy(tracks=project.tracks+Track(bilingual("录音 ${project.tracks.size+1}","Recording ${project.tracks.size+1}"),listOf(item))))
                 select(project.tracks.lastIndex)

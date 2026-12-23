@@ -124,17 +124,25 @@ fun Editor(s: Session, multi: Boolean) = PhoneEditor(s,multi)
 fun Drafts(s: Session) {
     var label by remember { mutableStateOf(tr("我的工程")) }
     var fresh by remember { mutableStateOf(false) }
+    var choose by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
     val drafts=remember(s.draftRevision,refresh) { s.drafts.listFiles()?.filter { it.extension=="json" }?.sortedByDescending { it.lastModified() }.orEmpty() }
     if(s.track!=null) {
         OutlinedTextField(label,{label=it},label={Text(tr("草稿名称"))},singleLine=true)
         Tools {
-            FilledTonalButton({s.saveDraft(label)}) {Text(tr("保存草稿"))}
+            FilledTonalButton({choose=true}) {Text(tr("保存草稿"))}
             TextButton({fresh=true}) { Text(tr("新建工程")) }
         }
+        if(choose) SaveDraftDialog(s,label){choose=false}
     }
     if(drafts.isNotEmpty()) Text(tr("本地草稿 · 卸载前请导出工程"),style=MaterialTheme.typography.titleMedium)
-    drafts.forEach { file ->
+    var page by remember(drafts) {mutableIntStateOf(0)}
+    if(drafts.size>10) Tools {
+        IconButton({page--},enabled=page>0){Symbol(R.drawable.ms_skip_previous,bilingual("上一页","Previous"))}
+        Text("${page+1} / ${(drafts.size+9)/10}")
+        IconButton({page++},enabled=(page+1)*10<drafts.size){Symbol(R.drawable.ms_skip_next,bilingual("下一页","Next"))}
+    }
+    drafts.drop(page*10).take(10).forEach { file ->
         Row(verticalAlignment=Alignment.CenterVertically) {
             TextButton({s.restoreDraft(file)},Modifier.weight(1f)) {
                 Text(file.nameWithoutExtension.substringBeforeLast("-")+" · "+java.text.DateFormat.getDateTimeInstance(3,3).format(java.util.Date(file.lastModified())))
@@ -146,6 +154,7 @@ fun Drafts(s: Session) {
                 dismissButton={TextButton({deleting=false}){Text(tr("取消"))}})
         }
     }
+    StoragePanel(s)
     if(fresh) AlertDialog(onDismissRequest={fresh=false},title={Text(tr("新建空工程？"))},text={Text(tr("未保存的编辑将丢失。"))},
         confirmButton={TextButton({s.reset();fresh=false}) {Text(tr("新建"))}},
         dismissButton={TextButton({fresh=false}) {Text(tr("取消"))}})

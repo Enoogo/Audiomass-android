@@ -189,30 +189,6 @@ class Mixer(val project: Project, private val reader: Reader) : Closeable {
     override fun close() = reader.close()
 }
 
-// Rational streaming resampler. Phase is expressed as an exact numerator over RATE.
-class Resampler(private val rate: Int, private val emit: (Float,Float)->Unit) {
-    init { require(rate in 8000..384000) }
-    private var consumed = 0L
-    private var next = 0L
-    private var l = 0f
-    private var r = 0f
-    private val alpha = if (rate > RATE) (1-exp(-2*Math.PI*20000/rate)).toFloat() else 1f
-    fun push(left: Float, right: Float) {
-        require(left.isFinite() && right.isFinite())
-        val x = if (consumed == 0L || alpha == 1f) left else l + alpha*(left-l)
-        val y = if (consumed == 0L || alpha == 1f) right else r + alpha*(right-r)
-        while (next <= consumed*RATE) {
-            val f = 1f-(consumed*RATE-next).toFloat()/RATE
-            if (f == 1f) emit(x,y) else emit(l+(x-l)*f, r+(y-r)*f)
-            next += rate
-        }
-        l = x; r = y; consumed++
-    }
-    fun finish() {
-        while (next < consumed*RATE) { emit(l,r); next += rate }
-    }
-}
-
 class StoreWriter(private val directory: File, val id: String = java.util.UUID.randomUUID().toString()) : Closeable {
     private val file = File(directory,"$id.pcm")
     private val stream = file.outputStream().buffered(65536)

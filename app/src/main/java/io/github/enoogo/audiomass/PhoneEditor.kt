@@ -71,7 +71,13 @@ fun PhoneEditor(s:Session,multi:Boolean) {
                 }
                 if(!short && s.rulers) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
                     for(v in listOf(s.viewStart,s.viewStart+s.visible/2,s.viewStart+s.visible)) {
-                        Text(time(v),style=MaterialTheme.typography.labelSmall,fontFamily=FontFamily.Monospace)
+                        Text(s.project.rulerText(v,s.rulerMode),style=MaterialTheme.typography.labelSmall,
+                            fontFamily=FontFamily.Monospace,modifier=Modifier.weight(1f),maxLines=1,
+                            textAlign=when(v) {
+                                s.viewStart -> androidx.compose.ui.text.style.TextAlign.Start
+                                s.viewStart+s.visible -> androidx.compose.ui.text.style.TextAlign.End
+                                else -> androidx.compose.ui.text.style.TextAlign.Center
+                            })
                     }
                 }
                 LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
@@ -213,8 +219,9 @@ fun StudioPanels(s:Session) {
         return
     }
     when(sheet) {
-        "保存草稿" -> SaveDraftDialog(s,close)
+        "保存草稿" -> SaveDraftDialog(s,close=close)
         "片段属性" -> ClipInspector(s,close)
+        "声道与峰值" -> ChannelPanel(s,close)
         "性能统计" -> StatsPanel(s,close)
         "采样点" -> SampleEditor(s,close)
         "时间" -> SelectionDialog(s,close)
@@ -235,7 +242,7 @@ fun StudioPanels(s:Session) {
                 .map(tools::getValue)
             Choices(edits.map { it.name }+listOf("淡入","淡出")) { cmd ->
                 close()
-                if(cmd=="淡入" || cmd=="淡出") s.applyFx(if(cmd=="淡入")Effect.IN else Effect.OUT,0f,false)
+                if(cmd=="淡入" || cmd=="淡出") s.applyFx(if(cmd=="淡入")Effect.IN else Effect.OUT,0f)
                 else s.runEditorTool(edits.first { it.name==cmd })
             }
             if(s.clip!=null && s.project.tracks.size>1) {
@@ -264,6 +271,13 @@ fun StudioPanels(s:Session) {
             ToggleRow(bilingual("上左下右分色","L above, R below"),s.stereoColors){s.stereoColors=it}
             ToggleRow(tr("跟随播放指针"),s.follow){s.follow=it}
             ToggleRow(tr("显示时间标尺"),s.rulers){s.rulers=it}
+            Text(bilingual("标尺单位","Ruler units"),style=MaterialTheme.typography.titleSmall)
+            val modes=listOf(bilingual("时钟","Clock"),tr("秒"),bilingual("帧","Frames"),bilingual("小节","Bars"))
+            Tools {
+                Ruler.entries.forEachIndexed { i,r ->
+                    FilterChip(s.rulerMode==r,{s.rulerMode=r},{Text(modes[i])})
+                }
+            }
             ToggleRow(tr("波形分隔线"),s.separators){s.separators=it}
             ToggleRow(bilingual("松手时吸附到过零点","Snap selection to zero crossings"),s.zeroSnap){
                 s.zeroSnap=it

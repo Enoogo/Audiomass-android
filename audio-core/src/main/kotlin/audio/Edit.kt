@@ -72,5 +72,6 @@ class History(private val limit: Int=64) {
     }
     fun undo(p: Project): Project? = previous.removeLastOrNull()?.also { later.addLast(p) }
     fun redo(p: Project): Project? = later.removeLastOrNull()?.also { previous.addLast(p) }
+    fun allProjects()=previous.toList()+later
     fun clear() { previous.clear(); later.clear() }
 }

@@ -4,6 +4,9 @@ package audio
 object Copy {
     @Volatile var english = false
     internal val translations=mapOf(
+        "声道与峰值" to "Channels & peaks",
+        "上一位置" to "Previous boundary",
+        "下一位置" to "Next boundary",
         "片段属性" to "Clip properties",
         "全选工程" to "Select project",
         "跳到结尾" to "Go to end",

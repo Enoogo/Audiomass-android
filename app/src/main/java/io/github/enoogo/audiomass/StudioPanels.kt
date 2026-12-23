@@ -52,13 +52,50 @@ fun EffectsSheet(s:Session,close:()->Unit,initial:Effect?=null) {
     var hold by remember(fx) { mutableIntStateOf(4) }
     val settings=FxSettings(if(fx==Effect.GRAPHIC && count==10) bands.filterIndexed {i,_->i%2==0}.map {it.copy(q=1.4f)} else bands,
         extra,extra,repeats,knobs=knobs,dynamics=dynamics,tuning=tuning,hold=hold)
+    var audition by remember(fx){mutableStateOf(false)}
+    var original by remember(fx){mutableStateOf(false)}
+    var preparing by remember(fx){mutableStateOf(false)}
+    var error by remember(fx){mutableStateOf("")}
+    val active by androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
+    LaunchedEffect(audition,fx,original,if(original)null else settings,if(original)0f else value,active) {
+        if (!audition)return@LaunchedEffect
+        if (!active.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+            audition=false
+            return@LaunchedEffect
+        }
+        error=""
+        preparing=true
+        s.pause()
+        delay(180)
+        try {
+            withTimeout(120000) { s.audition(fx,value,settings,original){preparing=false} }
+        } catch(e:TimeoutCancellationException) {
+            error=bilingual("试听超时","Preview timed out")
+        } catch(e:CancellationException) {
+            throw e
+        } catch(e:Exception) {
+            error=e.message ?: tr("播放失败")
+        }
+        audition=false
+    }
     ToolSheet(fx.title,::back) {
         Text(tr("试听选段开头最多 8 秒，应用后可撤销。"),style=MaterialTheme.typography.bodySmall)
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             OutlinedButton(::back,Modifier.weight(1f)){Text(tr("返回"))}
-            FilledTonalButton({s.applyFx(fx,value,true,settings)},Modifier.weight(1f)){Text(tr("试听"))}
-            Button({prefs.edit().putFloat(fx.name,value).apply();close();s.applyFx(fx,value,false,settings)},Modifier.weight(1f)){Text(tr("应用"))}
+            FilledTonalButton({audition=!audition},Modifier.weight(1f)){
+                Text(if(audition)bilingual("停止","Stop") else tr("试听"))
+            }
+            Button({prefs.edit().putFloat(fx.name,value).apply();close();s.applyFx(fx,value,settings)},Modifier.weight(1f)){Text(tr("应用"))}
         }
+        if(audition) {
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                FilterChip(original,{original=true},{Text(bilingual("原声","Original"))})
+                FilterChip(!original,{original=false},{Text(bilingual("处理后","Processed"))})
+                if(preparing) CircularProgressIndicator(Modifier.size(22.dp),strokeWidth=2.dp)
+            }
+            Text(bilingual("调整参数后从选段开头重新试听，切换原声可做对比。","Changing parameters restarts the preview. Switch to Original to compare."),style=MaterialTheme.typography.bodySmall)
+        }
+        if(error.isNotBlank()) Text(error,color=MaterialTheme.colorScheme.error)
         if(fx.min<fx.max) {
             val label=when(fx) {
                 Effect.TUNE -> bilingual("校正强度","Correction")

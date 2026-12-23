@@ -116,8 +116,29 @@ internal fun Project.json(): JSONObject {
         .put("markers",JSONArray(markers.map { JSONArray(listOf(it.frame,it.name,it.color,it.loop)) }))
 }
 val Session.drafts get()=File(app.filesDir,"drafts").apply { mkdirs() }
-fun Session.saveDraft(title: String) = task(tr("保存草稿")) {
-    writeDraft(title,project)
+fun Session.saveDraft(title: String,kind: DraftKind=DraftKind.PROJECT) = task(tr("保存草稿")) {
+    val snapshot=project
+    val output=when(kind) {
+        DraftKind.PROJECT -> snapshot
+        DraftKind.TRACK -> {
+            val t=checkNotNull(track) { tr("请先选择轨道") }.copy(mute=false,solo=false,armed=false)
+            val end=t.clips.maxOfOrNull {it.end} ?: error(tr("请先选择片段"))
+            snapshot.copy(tracks=listOf(t),markers=snapshot.markers.filter { it.frame<=end },view=ViewState())
+        }
+        DraftKind.SELECTION,DraftKind.CLIPBOARD -> {
+            val fromClipboard=kind==DraftKind.CLIPBOARD
+            val item=if(fromClipboard) checkNotNull(clipboard) {tr("剪贴板为空")} else null
+            val material=if(item!=null)Project(listOf(Track("",listOf(item.copy(start=0))))) else snapshot
+            val span=if(item!=null)Span(0,item.length) else checkNotNull(range) {tr("请先设置选区")}
+            val source=withContext(Dispatchers.IO) {
+                val job=coroutineContext.job
+                material.mixRange(dir,span){job.ensureActive()}
+            }
+            val newTrack=Track(title.ifBlank {tr("我的工程")},listOf(Clip(id(),source)))
+            snapshot.copy(tracks=listOf(newTrack),markers=material.markersIn(span),master=1f,view=ViewState())
+        }
+    }
+    writeDraft(title,output)
 }
 
 suspend fun Session.writeDraft(title:String,p:Project) {
@@ -125,8 +146,13 @@ suspend fun Session.writeDraft(title:String,p:Project) {
     withContext(Dispatchers.IO) {
         val file=File(drafts,"$safe-${System.currentTimeMillis()}.json")
         val tmp=File(drafts,"draft.tmp")
-        tmp.writeText(p.json().toString())
-        check(tmp.renameTo(file)) { tr("保存失败") }
+        try {
+            val bytes=p.json().toString().toByteArray()
+            require(bytes.size<=MAX_SESSION_BYTES) { tr("保存失败") }
+            tmp.writeBytes(bytes)
+            ensureActive()
+            check(tmp.renameTo(file)) { tr("保存失败") }
+        } finally { tmp.delete() }
     }
     draftRevision++
     status=tr("草稿已保存")
@@ -156,6 +182,6 @@ fun Session.restoreDraft(file: File) = task(tr("打开草稿")) {
         require(file.length()<=MAX_SESSION_BYTES) { tr("无法完成操作") }
         parseProject(JSONObject(file.readText()))
     }
-    commit(loaded); select(0); range=null; cursor=0
+    commit(loaded); select(0); range=null; cursor=0; zoom=1f; viewStart=0
     status=tr("已打开草稿，可撤销恢复原工程")
 }

@@ -33,12 +33,66 @@ class Filter(private val b0:Double,private val b1:Double,private val b2:Double,
 data class Report(val lufs:Double,val peak:Double,val truePeak:Double,val rms:Double,
                   val spectrum:List<Float>,val spectrogram:List<List<Float>>,val bpm:Int)
 fun dbfs(v:Double)=20*log10(max(v,1e-8))
+/** Retain exact block energies for up to an hour, then convert once to
+ * a bounded 0.01 dB histogram. Bins keep true sums, not rounded powers. */
+internal class GateEnergies(private val exactLimit:Int=36000) {
+    private val absolute=10.0.pow((-70+.691)/10)
+    private var exact=DoubleArray(min(256,exactLimit))
+    private var count=0L
+    private var sum=0.0
+    private var bins=DoubleArray(0)
+    private var sizes=LongArray(0)
+
+    private fun addToBin(e:Double) {
+        val k=((10*log10(e)+69.309)*100).toInt().coerceIn(0,bins.lastIndex)
+        sizes[k]++
+        bins[k]+=e
+    }
+
+    fun add(e:Double) {
+        if(e<absolute)return
+        if(count<exactLimit) {
+            if(count==exact.size.toLong())exact=exact.copyOf(min(exact.size*2,exactLimit))
+            exact[count.toInt()]=e
+        } else {
+            if(bins.isEmpty()) {
+                bins=DoubleArray(88001)
+                sizes=LongArray(bins.size)
+                exact.forEach(::addToBin)
+                exact=DoubleArray(0)
+            }
+            addToBin(e)
+        }
+        count++
+        sum+=e
+    }
+
+    fun integrated():Double {
+        if(count==0L)return Double.NEGATIVE_INFINITY
+        val threshold=max(absolute,sum/count/10)
+        var valid=0L
+        var energy=0.0
+        if(bins.isEmpty()) {
+            for(i in 0 until count.toInt()) if(exact[i]>=threshold) {
+                valid++
+                energy+=exact[i]
+            }
+        } else {
+            for(i in bins.indices) if(sizes[i]>0 && bins[i]>=threshold*sizes[i]) {
+                valid+=sizes[i]
+                energy+=bins[i]
+            }
+        }
+        return if(valid==0L) Double.NEGATIVE_INFINITY else -.691+10*log10(energy/valid)
+    }
+}
+
 class Loudness {
     // BS.1770 K-weighting, fixed 48 kHz working rate.
     private val shelf=Array(2){Filter(1.53512485958697,-2.69169618940638,1.19839281085285,-1.69065929318241,.73248077421585)}
     private val high=Array(2){Filter(1.0,-2.0,1.0,-1.99004745483398,.99007225036621)}
     private val window=DoubleArray(4)
-    private val energies=mutableListOf<Double>()
+    private val energies=GateEnergies()
     private var hop=0
     private var total=0L
     private var sum=0.0
@@ -78,18 +132,14 @@ class Loudness {
             ptr=(ptr+1)%12
             if(total%9600==0L) {
                 window[hop%4]=energy;energy=0.0;hop++
-                if(hop>=4) energies+=window.sum()/19200
+                if(hop>=4) energies.add(window.sum()/19200)
             }
         }
     }
     fun finish():Report {
         repeat(12) { trueSample(0.0,0);trueSample(0.0,1);ptr=(ptr+1)%12 }
-        val silent=10.0.pow((-70+.691)/10)
-        val blocks=energies.ifEmpty { listOf((window.sum()+energy)/19200) }
-        val absGate=blocks.filter { it>=silent }
-        val threshold=if(absGate.isEmpty())silent else max(silent,absGate.average()/10)
-        val gated=absGate.filter { it>=threshold }
-        val integrated=if(gated.isEmpty()) Double.NEGATIVE_INFINITY else -.691+10*log10(gated.average())
+        if(hop<4) energies.add((window.sum()+energy)/19200)
+        val integrated=energies.integrated()
         return Report(integrated,peak,max(peak,interp),sqrt(sum/max(1,total)),emptyList(),emptyList(),0)
     }
 }

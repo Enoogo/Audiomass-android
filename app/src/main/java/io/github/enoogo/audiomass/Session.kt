@@ -59,6 +59,7 @@ class Session(val app: Application) : AndroidViewModel(app) {
     var selected by mutableLongStateOf(-1)
     var clipboard by mutableStateOf<Clip?>(null)
     private val history=History()
+    internal fun projectsInMemory()=history.allProjects()+project
     var undoCount by mutableIntStateOf(0)
     var redoCount by mutableIntStateOf(0)
     var zoom by mutableFloatStateOf(1f)
@@ -68,6 +69,9 @@ class Session(val app: Application) : AndroidViewModel(app) {
     var cursor by mutableLongStateOf(0)
     var range by mutableStateOf<Span?>(null)
     var loop by mutableStateOf(false)
+    var rulerMode by mutableStateOf(Ruler.entries.getOrNull(preferences.getInt("rulerMode",0)) ?: Ruler.CLOCK)
+    var channels by mutableStateOf<ChannelReport?>(null)
+    var channelMix by mutableStateOf(false)
     var snap by mutableStateOf(preferences.getBoolean("beatSnap",false))
     var zeroSnap by mutableStateOf(preferences.getBoolean("zeroSnap",false))
     var follow by mutableStateOf(preferences.getBoolean("follow",true))
@@ -87,6 +91,10 @@ class Session(val app: Application) : AndroidViewModel(app) {
     var take by mutableStateOf<Source?>(null)
     var recordDevice by mutableIntStateOf(0)
     var recordStereo by mutableStateOf(false)
+    var backing by mutableStateOf(false)
+    var cueMessage by mutableStateOf("")
+    var monitorGain by mutableFloatStateOf(.6f)
+    var compensationMs by mutableIntStateOf(preferences.getInt("compensation",0).coerceIn(0,500))
     var recordGain by mutableFloatStateOf(1f)
     var recordPaused by mutableStateOf(false)
     var recordRoute by mutableStateOf("")
@@ -95,7 +103,7 @@ class Session(val app: Application) : AndroidViewModel(app) {
     fun saveView() {
         preferences.edit().putBoolean("compact",compact).putBoolean("stereo",stereoColors)
             .putBoolean("follow",follow).putBoolean("rulers",rulers).putBoolean("separators",separators)
-            .putBoolean("beatSnap",snap).putInt("laneHeight",laneHeight).apply()
+            .putInt("rulerMode",rulerMode.ordinal).putBoolean("beatSnap",snap).putInt("laneHeight",laneHeight).apply()
     }
     var levels by mutableStateOf(floatArrayOf(0f,0f))
     fun grid(frame:Long):Long {
@@ -114,7 +122,10 @@ class Session(val app: Application) : AndroidViewModel(app) {
     private var seq=System.currentTimeMillis()*1000
     fun id()=++seq
     private val noisy = object: BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) { pause() }
+        override fun onReceive(context: Context?, intent: Intent?) {
+            pause()
+            if(recording && backing && !independent) recordPaused=true
+        }
     }
     init {
         androidx.core.content.ContextCompat.registerReceiver(app,noisy,

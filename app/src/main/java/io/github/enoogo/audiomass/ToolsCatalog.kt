@@ -33,6 +33,9 @@ internal val tools = buildList {
     add(Tool("view","视图设置",IconId.ms_view_compact,2))
     add(Tool("draft","保存草稿",IconId.ms_save,2))
 
+    add(Tool("channels","声道与峰值",IconId.ms_graphic_eq,2))
+    add(Tool("previous","上一位置",IconId.ms_skip_previous,2))
+    add(Tool("next","下一位置",IconId.ms_skip_next,2))
     add(Tool("import","导入新轨",IconId.ms_audio_file))
     add(Tool("append","追加到轨尾",IconId.ms_playlist_add))
     add(Tool("open","打开工程",IconId.ms_folder_open))
@@ -72,6 +75,8 @@ internal fun Session.runEditorTool(tool: Tool) = guard {
         return@guard
     }
     when(tool.id) {
+        "channels" -> inspectChannels(clip==null || range?.let {clip?.overlap(it)==null}==true)
+        "next","previous" -> seekBoundary(tool.id=="next")
         "measure" -> {
             check(project.duration>0) { tr("请先打开音频") }
             measure()

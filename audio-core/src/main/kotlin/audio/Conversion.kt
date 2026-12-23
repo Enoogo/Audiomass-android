@@ -18,18 +18,8 @@ fun renderAt(mixer:Mixer, span:Span, rate:Int, progress:(Long)->Unit, send:(Floa
         }
         return
     }
-    val radius=ceil(24.0*max(1.0,RATE.toDouble()/rate)).toInt()
-    val cutoff=.94*min(1.0,rate.toDouble()/RATE)
-    val phases=Array(1025) { phase ->
-        val weights=DoubleArray(2*radius) { i ->
-            val x=i-radius+1-phase/1024.0
-            val a=PI*x/radius
-            (if(abs(x)<1e-10) cutoff else sin(PI*x*cutoff)/(PI*x))*
-                (.42+.5*cos(a)+.08*cos(2*a))
-        }
-        val sum=weights.sum()
-        FloatArray(weights.size){(weights[it]/sum).toFloat()}
-    }
+    val phases=SincTable(RATE,rate)
+    val radius=phases.radius
     val window=FloatArray(2*BLOCK)
     var base=-1L
     val frames=max(1L,(span.length*rate+RATE/2)/RATE)
@@ -43,15 +33,15 @@ fun renderAt(mixer:Mixer, span:Span, rate:Int, progress:(Long)->Unit, send:(Floa
             progress(base)
         }
         val w=phases[(((i*RATE%rate)*1024+rate/2)/rate).toInt()]
-        var l=0f
-        var r=0f
+        var l=0.0
+        var r=0.0
         for(j in w.indices) {
             val k=2*((first+j).coerceIn(0,span.length-1)-base).toInt()
             l+=window[k]*w[j]
             r+=window[k+1]*w[j]
         }
-        output[2*used]=l
-        output[2*used+1]=r
+        output[2*used]=l.toFloat()
+        output[2*used+1]=r.toFloat()
         if(++used==BLOCK) {send(output,used);used=0}
     }
     if(used>0)send(output,used)

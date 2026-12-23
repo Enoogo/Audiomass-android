@@ -120,6 +120,19 @@ class MainActivity : ComponentActivity() {
         if(session.activePage!="项目" && session.busy.isEmpty() && session.commandSheet.isEmpty() &&
             event.action==KeyEvent.ACTION_DOWN && event.repeatCount==0) {
             when(event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT,KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    val next=event.keyCode==KeyEvent.KEYCODE_DPAD_RIGHT
+                    if(event.isShiftPressed) session.seekBoundary(next) else {
+                        val step=if(event.isCtrlPressed) 1L else maxOf(1L,session.visible/200)
+                        session.seek(session.cursor+if(next) step else -step)
+                    }
+                }
+                KeyEvent.KEYCODE_DPAD_UP,KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if(session.activePage!="多轨") return super.dispatchKeyEvent(event)
+                    session.select(session.index+if(event.keyCode==KeyEvent.KEYCODE_DPAD_DOWN)1 else -1)
+                }
+                KeyEvent.KEYCODE_R -> session.commandSheet="录音"
+                KeyEvent.KEYCODE_M -> session.command("加标记")
                 KeyEvent.KEYCODE_SPACE -> session.toggle()
                 KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> session.toggle()
                 KeyEvent.KEYCODE_MOVE_HOME -> session.seek(0)
@@ -237,7 +250,7 @@ fun Studio(s: Session) {
         }
         if (about) AboutScreen { about = false }
         if (s.busy.isNotEmpty()) AlertDialog(onDismissRequest = {},title={ Text(s.busy) },
-            text={ Column {
+            text={ Column(Modifier.verticalScroll(rememberScrollState())) {
                 if(s.recording) Text(time(s.recorded),style=MaterialTheme.typography.headlineLarge,color=MaterialTheme.colorScheme.error)
                 if(s.recording) {
                     val cs=MaterialTheme.colorScheme
@@ -252,6 +265,7 @@ fun Studio(s: Session) {
                         }
                     }
                     Text(s.recordRoute,style=MaterialTheme.typography.bodySmall)
+                    if(s.cueMessage.isNotEmpty())Text(s.cueMessage,style=MaterialTheme.typography.bodySmall)
                     TextButton({s.recordPaused=!s.recordPaused}) {
                         Text(if(s.recordPaused)bilingual("继续录音","Resume") else tr("暂停"))
                     }

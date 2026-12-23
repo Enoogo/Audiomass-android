@@ -286,13 +286,15 @@ fun SelectionDialog(s: Session, close: ()->Unit) {
     var a by remember { mutableStateOf(seconds(s.range?.start ?: s.cursor).toString()) }
     var b by remember { mutableStateOf(seconds(s.range?.end ?: s.project.duration).toString()) }
     var error by remember { mutableStateOf(false) }
-    AlertDialog(onDismissRequest=close,title={Text(tr("精确选区"))},text={Column {
-        OutlinedTextField(a,{a=it},label={Text(tr("开始时间（秒）"))},singleLine=true)
-        OutlinedTextField(b,{b=it},label={Text(tr("结束时间（秒）"))},singleLine=true)
+    AlertDialog(onDismissRequest=close,title={Text(tr("精确选区"))},text={Column(Modifier.verticalScroll(rememberScrollState())) {
+        Text(bilingual("输入秒数、分:秒、时:分:秒，或在帧号后加 f，例如 96000f。","Enter seconds, mm:ss, hh:mm:ss, or a frame index such as 96000f."),style=MaterialTheme.typography.bodySmall)
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(a,{a=it.take(32);error=false},label={Text(bilingual("开始位置","Start"))},singleLine=true)
+        OutlinedTextField(b,{b=it.take(32);error=false},label={Text(bilingual("结束位置","End"))},singleLine=true)
         if(error) Text(tr("请输入有效起止时间"),color=MaterialTheme.colorScheme.error)
     }},confirmButton={TextButton({
         runCatching {
-            val span=Span(frames(a.toDouble()),frames(b.toDouble()))
+            val span=Span(parseTime(a),parseTime(b))
             require(span.end<=s.project.duration)
             s.pause(); s.range=span; s.cursor=span.start; close()
         }.onFailure { error=true }
